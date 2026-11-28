@@ -4,7 +4,7 @@ Shopify's "Print shipping label" / "Reprint shipping label" opens the label in a
 instead of downloading it (2026-11-18: a Shopify label was bought but no file
 landed). This reads each such tab's PDF from inside the tab (so the store's session and
 blob: URLs work), writes it to a folder, and closes the tab. Pages on the store's admin
-site are never touched.
+site are never read; the one admin page closed is Shopify's label print page.
 """
 import base64
 import json
@@ -31,6 +31,13 @@ def is_candidate(url: str, admin_hosts=("admin.shopify.com", "www.etsy.com")) ->
     return u.startswith("blob:") or host not in admin_hosts or u.split("?", 1)[0].endswith(".pdf")
 
 
+def is_label_print_page(url: str) -> bool:
+    """Shopify's label print page (admin .../shipping_labels?...). It stays open after the label
+    is saved, and on 2026-11-27 one hung in the store's browser all day."""
+    u = (url or "").lower()
+    return u.split("://", 1)[-1].startswith("admin.shopify.com/") and "/shipping_labels" in u.split("?", 1)[0]
+
+
 def _port_for(profile_id: str) -> int:
     from agent.ec_skills.browser_use_extension.fingerprint import fingerprint_browser as fb
     from agent.ec_skills.browser_use_extension.fingerprint import profile_registry as pr
@@ -48,7 +55,7 @@ def save_pdf_tabs(profile_id: str, dest_dir: str, skip_hosts=("admin.shopify.com
         logger.info(f"[pdf_tabs] no running browser for {profile_id!r}")
         return []
     tabs = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=10))
-    saved = []
+    saved, closed = [], set()
     for t in tabs:
         if t.get("type") != "page" or not is_candidate(t.get("url", ""), skip_hosts):
             continue
@@ -73,7 +80,18 @@ def save_pdf_tabs(profile_id: str, dest_dir: str, skip_hosts=("admin.shopify.com
                 f.write(data)
             saved.append(path)
             urllib.request.urlopen(f"http://127.0.0.1:{port}/json/close/{t['id']}", timeout=10)
+            closed.add(t["id"])
             logger.info(f"[pdf_tabs] saved {len(data)} bytes from {t.get('url', '')[:80]} -> {path}; tab closed")
         except Exception as e:
             logger.warning(f"[pdf_tabs] could not read tab {t.get('url', '')[:80]}: {e}")
+    pages = [t for t in tabs if t.get("type") == "page" and t.get("id") not in closed]
+    for t in pages:
+        # Never the last tab: closing it would close the store's browser window.
+        if is_label_print_page(t.get("url", "")) and len(pages) > 1:
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/json/close/{t['id']}", timeout=10)
+                pages = [p for p in pages if p is not t]
+                logger.info(f"[pdf_tabs] closed the label print page {t.get('url', '')[:80]}")
+            except Exception as e:
+                logger.warning(f"[pdf_tabs] could not close {t.get('url', '')[:80]}: {e}")
     return saved
