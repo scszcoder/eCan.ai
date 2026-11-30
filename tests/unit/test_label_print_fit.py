@@ -56,3 +56,15 @@ def test_an_isolated_print_works_from_an_app_whose_main_module_exits_when_reimpo
         "print(run_isolated(divmod, 7, 2, timeout=60))\n", encoding="utf-8")
     done = subprocess.run([sys.executable, str(app)], capture_output=True, text=True, timeout=120)
     assert done.stdout.strip().endswith("(3, 1)"), done.stdout + done.stderr
+
+
+def test_a_temp_folder_still_in_use_after_the_print_does_not_fail_the_print(monkeypatch, tmp_path):
+    # 2026-11-27 / 11-28: removing the helper's temp folder failed after the label printed;
+    # the step failed, ran again and printed the label a second time.
+    from agent.ec_skills.label_utils import print_fit
+    held = tmp_path / "held"
+    held.mkdir()
+    monkeypatch.setattr(print_fit.tempfile, "mkdtemp", lambda *a, **k: str(held))
+    with open(held / "busy.txt", "w") as busy:            # an open file: the folder cannot be removed
+        assert print_fit.run_isolated(divmod, 7, 2, timeout=60) == (3, 1)
+        assert busy.writable()

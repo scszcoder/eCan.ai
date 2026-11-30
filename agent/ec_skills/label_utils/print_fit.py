@@ -8,6 +8,7 @@ reports, keeping the page's proportions and centring it.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -60,7 +61,12 @@ def run_isolated(fn, *args, timeout: float = 180) -> Tuple[bool, str]:
     (exit code 0)" after waiting the whole timeout (2026-11-27). The packaged exe cannot run
     a script itself; it runs one named in ECAN_RUN_SCRIPT, as worker_placement does."""
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-    with tempfile.TemporaryDirectory(prefix="ecan_isolated_") as tmp:
+    # Not a TemporaryDirectory: its cleanup raised (the folder was still in use for a moment
+    # after the child exited) after the label had printed, the step failed, was run again and
+    # printed the label a second time (#1095 2026-11-27, #1097 2026-11-28). The child runs
+    # outside the folder, and a folder that cannot be removed yet is left behind.
+    tmp = tempfile.mkdtemp(prefix="ecan_isolated_")
+    try:
         inp, out, runner = (os.path.join(tmp, n) for n in ("in.json", "out.json", "run.py"))
         with open(inp, "w", encoding="utf-8") as f:
             json.dump({"module": fn.__module__, "name": fn.__qualname__, "args": list(args)}, f)
@@ -72,7 +78,7 @@ def run_isolated(fn, *args, timeout: float = 180) -> Tuple[bool, str]:
         else:
             argv = [sys.executable, runner]
         try:
-            proc = subprocess.run(argv, env=env, cwd=tmp, timeout=timeout, capture_output=True,
+            proc = subprocess.run(argv, env=env, cwd=root, timeout=timeout, capture_output=True,
                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired:
             return False, f"printing did not finish in {timeout:.0f} s"
@@ -80,6 +86,8 @@ def run_isolated(fn, *args, timeout: float = 180) -> Tuple[bool, str]:
             return False, f"the print process ended without an answer (exit code {proc.returncode})"
         with open(out, encoding="utf-8") as f:
             return tuple(json.load(f))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _print_here(path: str, printer: str = "") -> Tuple[bool, str]:
