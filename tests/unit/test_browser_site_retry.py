@@ -25,3 +25,11 @@ def test_generated_steps_are_told_when_to_ask_for_a_retry():
     from agent.skill_editor.code_agent import CODE_GENERATION_PROMPT, EDIT_FLOWGRAM_PROMPT
     for prompt in (CODE_GENERATION_PROMPT, EDIT_FLOWGRAM_PROMPT):
         assert '"retry_later": true' in prompt and "Never set retry_later for a refusal" in prompt
+
+
+def test_both_generator_prompts_teach_listing_copy_that_ai_assistants_can_quote():
+    from agent.skill_editor.code_agent import CODE_GENERATION_PROMPT, EDIT_FLOWGRAM_PROMPT
+    for prompt in (CODE_GENERATION_PROMPT, EDIT_FLOWGRAM_PROMPT):
+        assert "LISTING COPY THAT AI ASSISTANTS CAN QUOTE (GEO" in prompt
+        assert "hasMerchantReturnPolicy" in prompt and "FAQPage" in prompt
+        assert "never invent a spec, rating" in prompt

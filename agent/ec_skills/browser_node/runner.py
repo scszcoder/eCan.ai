@@ -6775,6 +6775,16 @@ class BrowserRunSession:
         # DOM/screenshot looks exactly like an LLM failure in the logs.
         _trace_browser_state(browser_session, use_vision=self.ctx.node_use_vision)
 
+        # Paint-order filtering (dropping elements covered by others) is a pure-Python pass
+        # over pairs of elements that holds the event loop. On Shopify's orders list (about
+        # 2,900 elements) it took each page read from 5 s to 12 s on its own, and inside
+        # eCan past the 45 s event budget: six reads in a row failed (2026-11-28). A click on
+        # a covered element is already handled by click_text.
+        try:
+            browser_session.browser_profile.paint_order_filtering = False
+        except Exception as _po_exc:
+            logger.debug(f"[BrowserAutomation] paint-order filtering left on: {_po_exc}")
+
         if browser_session and self.ctx.browser_driver_setting == 'native':
             log_msg = f"[BrowserAutomation] Connected to browser session: {getattr(browser_session, 'id', 'unknown')}"
             logger.info(log_msg)

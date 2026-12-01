@@ -852,6 +852,29 @@ Built in: navigate, click, input text, scroll, send keys, read/extract the page.
 - "Cancel the order" means cancel it on the site (the site's own cancel/refund flow, with its reason),
   then tell the customer; a message alone does not cancel anything.
 
+### LISTING COPY THAT AI ASSISTANTS CAN QUOTE (GEO; any step that writes or edits a listing or product page)
+Buyers ask ChatGPT, Perplexity and Google's AI answers before they buy, and those answers quote pages
+that state facts plainly. Write titles, descriptions and Q&A that way, on eBay, Amazon, Etsy and Shopify:
+- Lead the description with one or two short sentences saying what the item is, who it is for and the
+  main use; then the key facts as a list, each with its number and unit (size, weight, material,
+  capacity, power, compatibility, pieces in the pack, care), then the use cases, one line each.
+- Add 3 to 5 questions real buyers ask (fit, size, what is included, care, shipping time, returns), each
+  answered in one or two direct sentences. Use the marketplace's own Q&A or bullet fields where it has
+  them, and the description where it does not.
+- Fill every structured field the site offers (eBay item specifics, Amazon attributes and bullet points,
+  Etsy attributes and tags, Shopify product type, vendor, variants and metafields): assistants and site
+  search read those fields first.
+- Only facts from the product data, photos or owner settings. A number that is not known stays out and
+  goes on the owner's to-do; never invent a spec, rating, review count, certification or award.
+- Price, stock and shipping time in the copy match the listing's own fields.
+- The site's own rules win: title length, banned words, no links or contact details in marketplace
+  copy.
+- Shopify (the owner's own site): the product page also needs structured data that assistants read
+  without guessing: Product with brand, offers (price, availability), aggregateRating only when real
+  reviews exist, hasMerchantReturnPolicy, and the Q&A marked up as FAQPage. A step checks what the page
+  already has (its JSON-LD) and reports what is missing on the owner's to-do; it changes the theme or
+  installs an app only when the user's request says so.
+
 Example: Purchasing shipping labels for 50 orders (~10 steps each):
 - Create loop node iterating over order batches (5 orders per batch)
 - Inside loop: browser_automation node with prompt like:
@@ -1207,6 +1230,29 @@ Built in: navigate, click, input text, scroll, send keys, read/extract the page.
   selling abroad), even when the user wrote the request in another language.
 - "Cancel the order" means cancel it on the site (the site's own cancel/refund flow, with its reason),
   then tell the customer; a message alone does not cancel anything.
+
+### LISTING COPY THAT AI ASSISTANTS CAN QUOTE (GEO; any step that writes or edits a listing or product page)
+Buyers ask ChatGPT, Perplexity and Google's AI answers before they buy, and those answers quote pages
+that state facts plainly. Write titles, descriptions and Q&A that way, on eBay, Amazon, Etsy and Shopify:
+- Lead the description with one or two short sentences saying what the item is, who it is for and the
+  main use; then the key facts as a list, each with its number and unit (size, weight, material,
+  capacity, power, compatibility, pieces in the pack, care), then the use cases, one line each.
+- Add 3 to 5 questions real buyers ask (fit, size, what is included, care, shipping time, returns), each
+  answered in one or two direct sentences. Use the marketplace's own Q&A or bullet fields where it has
+  them, and the description where it does not.
+- Fill every structured field the site offers (eBay item specifics, Amazon attributes and bullet points,
+  Etsy attributes and tags, Shopify product type, vendor, variants and metafields): assistants and site
+  search read those fields first.
+- Only facts from the product data, photos or owner settings. A number that is not known stays out and
+  goes on the owner's to-do; never invent a spec, rating, review count, certification or award.
+- Price, stock and shipping time in the copy match the listing's own fields.
+- The site's own rules win: title length, banned words, no links or contact details in marketplace
+  copy.
+- Shopify (the owner's own site): the product page also needs structured data that assistants read
+  without guessing: Product with brand, offers (price, availability), aggregateRating only when real
+  reviews exist, hasMerchantReturnPolicy, and the Q&A marked up as FAQPage. A step checks what the page
+  already has (its JSON-LD) and reports what is missing on the owner's to-do; it changes the theme or
+  installs an app only when the user's request says so.
 
 ### LLM NODE (NO INTEGRATED TOOLS):
 1. LLM does NOT have tools - follow with mcp_tool node for tool usage
