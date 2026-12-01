@@ -927,6 +927,33 @@ def _revive_relay(profile: dict, relay_port: int) -> Optional[Callable[[], None]
     return None
 
 
+def reconnect_open_proxied_profiles() -> list[str]:
+    """Give every store browser still open from before an app restart its relay back.
+
+    Until something launched the profile again, such a window reached no site at
+    all ("no internet"). Only a healthy browser whose relay port is dead is
+    touched, through the same reuse path a launch takes; nothing is started.
+    """
+    revived = []
+    for profile in registry.list_profiles():
+        profile_id = profile.get("id") or ""
+        if not profile_id or profile.get("moved_to") or not profile.get("user_data_dir"):
+            continue
+        try:
+            user_data_dir = Path(profile["user_data_dir"])
+            relay_port = int((_read_port_file(user_data_dir) or {}).get("relay_port") or 0)
+            if not relay_port or _port_open(relay_port):
+                continue
+            existing = _running_browser_for(user_data_dir)
+            if not (existing and existing["healthy"]):
+                continue
+            launch_profile(profile_id)
+            revived.append(profile_id)
+        except Exception as exc:
+            logger.warning(f"[fp-browser] could not reconnect '{profile_id}' to its proxy: {exc}")
+    return revived
+
+
 def launch_profile(
     profile_id: str,
     debug_port: int = 0,
@@ -941,7 +968,121 @@ def launch_profile(
     and nothing new is launched.
     """
     with _LAUNCH_LOCK:
-        return _launch_profile(profile_id, debug_port, headless, start_url, timeout)
+        br = _launch_profile(profile_id, debug_port, headless, start_url, timeout)
+    if not headless:
+        _ensure_room(br.cdp_url)
+    _front_live_tab(br.cdp_url)
+    return br
+
+
+# Smallest window the agents can work in. Chromium restores a profile's last window size,
+# and the ushooa profile came back at 532x242 (a 518x148 page): Shopify's page header then
+# sat on the first order row, every click on the order number hit the heading and the label
+# step gave up (2026-11-22). Below a 768-px screen's full size: a 1304x744 window works, and
+# asking for 800 px was clamped back to 744 and retried on every run (2026-11-24).
+MIN_WINDOW = (1200, 700)
+
+
+def _ensure_room(cdp_url: str) -> None:
+    """Enlarge the browser's window to MIN_WINDOW if it restored smaller; a minimized window stays minimized."""
+    try:
+        import websocket
+        with urllib.request.urlopen(f"{cdp_url}/json/version", timeout=2) as r:
+            ws_url = json.load(r)["webSocketDebuggerUrl"]
+        with urllib.request.urlopen(f"{cdp_url}/json/list", timeout=2) as r:
+            page = next((t for t in json.load(r) if t.get("type") == "page"), None)
+        if not page:
+            return
+        ws = websocket.create_connection(ws_url, timeout=5, suppress_origin=True)
+        try:
+            ids = iter(range(1, 100))
+
+            def send(method, **params):
+                i = next(ids)
+                ws.send(json.dumps({"id": i, "method": method, "params": params}))
+                while True:
+                    m = json.loads(ws.recv())
+                    if m.get("id") == i:
+                        return m.get("result") or {}
+
+            fix_window_size(send, page["id"])
+        finally:
+            ws.close()
+    except Exception as exc:
+        logger.warning(f"[fp-browser] could not check the window size on {cdp_url}: {exc}")
+
+
+def _front_live_tab(cdp_url: str) -> None:
+    """Bring a tab that answers to the front of Chrome's list before an agent attaches.
+
+    browser-use works in the first tab Chrome lists. ebay_0, open for 11 days, had four tabs
+    whose page processes no longer answered, one of them first: every session start timed
+    out (2026-11-24). Nothing is closed; a dead tab only loses its place at the front, and
+    when no tab answers a blank one is opened for the agent."""
+    try:
+        import websocket
+        with urllib.request.urlopen(f"{cdp_url}/json/list", timeout=2) as r:
+            pages = [t for t in json.load(r) if t.get("type") == "page"]
+
+        def answers(page) -> bool:
+            try:
+                ws = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=3, suppress_origin=True)
+            except Exception:
+                return False
+            try:
+                ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": "1"}}))
+                while json.loads(ws.recv()).get("id") != 1:
+                    pass
+                return True
+            except Exception:
+                return False
+            finally:
+                ws.close()
+
+        pick = pick_live_tab(pages, answers)
+        if pick is None:
+            return
+        with urllib.request.urlopen(f"{cdp_url}/json/version", timeout=2) as r:
+            ws = websocket.create_connection(json.load(r)["webSocketDebuggerUrl"], timeout=5, suppress_origin=True)
+        try:
+            if pick:
+                ws.send(json.dumps({"id": 1, "method": "Target.activateTarget", "params": {"targetId": pick["id"]}}))
+            else:
+                ws.send(json.dumps({"id": 1, "method": "Target.createTarget", "params": {"url": "about:blank"}}))
+            while json.loads(ws.recv()).get("id") != 1:
+                pass
+        finally:
+            ws.close()
+        logger.info(f"[fp-browser] first tab did not answer; "
+                    + (f"brought {pick['url'][:80]} to the front" if pick else "no tab answers, opened a blank one"))
+    except Exception as exc:
+        logger.warning(f"[fp-browser] could not check the tabs on {cdp_url}: {exc}")
+
+
+def pick_live_tab(pages, answers):
+    """None when the first page answers (nothing to do); else the first page that does, or {} for none."""
+    if not pages or answers(pages[0]):
+        return None
+    return next((p for p in pages[1:] if answers(p)), {})
+
+
+def fix_window_size(send, target_id: str) -> bool:
+    """Grow the window holding *target_id* to MIN_WINDOW through CDP ``send``; True if it was resized."""
+    w = send("Browser.getWindowForTarget", targetId=target_id)
+    b = w.get("bounds") or {}
+    width, height = b.get("width") or 0, b.get("height") or 0
+    if width >= MIN_WINDOW[0] and height >= MIN_WINDOW[1]:
+        return False
+    state = b.get("windowState") or "normal"
+    if state != "normal":            # bounds can only be set on a normal window
+        send("Browser.setWindowBounds", windowId=w["windowId"], bounds={"windowState": "normal"})
+    send("Browser.setWindowBounds", windowId=w["windowId"],
+         bounds={"width": max(width, MIN_WINDOW[0]), "height": max(height, MIN_WINDOW[1])})
+    if state == "minimized":
+        send("Browser.setWindowBounds", windowId=w["windowId"], bounds={"windowState": "minimized"})
+    logger.info(f"[fp-browser] window was {width}x{height} ({state}); enlarged to at least "
+                f"{MIN_WINDOW[0]}x{MIN_WINDOW[1]}")
+    return True
 
 
 def _launch_profile(

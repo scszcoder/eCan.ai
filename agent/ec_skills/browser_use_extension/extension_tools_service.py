@@ -33,6 +33,7 @@ from agent.ec_skills.browser_use_extension.extension_tools_views import (
     LabelInputFile,
     LabelsReformatAction,
     ListSessionMonitorsAction,
+    SaveElementScreenshotAction,
     SelectAgentsAction,
     NasSaveFileAction,
     DownloadDocsToNasAction,
@@ -2577,14 +2578,87 @@ async def click_by_text(browser_session: BrowserSession, text: str, nth: int = 0
         found = (r.get("result") or {}).get("value")
         if not isinstance(found, dict) or found.get("error"):
             return ActionResult(error=f"click_text: {json.dumps(found, ensure_ascii=False)[:300]}")
-        for t in ("mouseMoved", "mousePressed", "mouseReleased"):
-            await send.Input.dispatchMouseEvent(params={
-                "type": t, "x": found["x"], "y": found["y"], "button": "left", "clickCount": 1}, session_id=sid)
+        # A minimized store window hides the page, and a hidden page may never act on a click:
+        # Shopify's Buy shipping label sent nothing twice from the minimized ushooa window
+        # (2026-11-25). Bring the tab to the front first.
+        if await _page_hidden(send, sid):
+            await _show_page(cdp.cdp_client, sid, cdp.target_id)
+        await send.Runtime.evaluate(params={"expression": _WATCH_CLICK_JS}, session_id=sid)
+        # A person's click: hover, press with the button held, a short hold, release. Shopify's
+        # "Buy shipping label" ignored the three events sent back to back with no button held
+        # (no request at all, 2026-11-22); this sequence bought the label at once.
+        at = {"x": found["x"], "y": found["y"]}
+        await send.Input.dispatchMouseEvent(params={"type": "mouseMoved", **at}, session_id=sid)
+        await asyncio.sleep(0.15)
+        await send.Input.dispatchMouseEvent(params={"type": "mousePressed", **at, "button": "left", "buttons": 1,
+                                                    "clickCount": 1}, session_id=sid)
+        await asyncio.sleep(0.09)
+        await send.Input.dispatchMouseEvent(params={"type": "mouseReleased", **at, "button": "left", "buttons": 0,
+                                                    "clickCount": 1}, session_id=sid)
+        await asyncio.sleep(3)
+        r = await send.Runtime.evaluate(params={"expression": _CLICK_EFFECT_JS, "returnByValue": True},
+                                        session_id=sid)
+        effect = (r.get("result") or {}).get("value")
     except Exception as e:
         return ActionResult(error=f"click_text: {type(e).__name__}: {e}")
-    msg = f"Clicked {found.get('label') or found.get('tag')!r} ({found.get('matches')} on the page show {text!r})"
+    msg = f"Clicked {found.get('label') or found.get('tag')!r} ({found.get('matches')} on the page show {text!r}); " \
+          + describe_click_effect(effect)
     logger.info(f"[click_text] {msg}")
     return ActionResult(extracted_content=msg, include_in_memory=True)
+
+
+# Requests the page sends after a click (fetch, XHR, beacon), and whether it left the page or
+# was replaced; read back by _CLICK_EFFECT_JS. An observer still hears new entries when the
+# page's resource-timing buffer is full, which it is on a long-lived admin page.
+_WATCH_CLICK_JS = r"""(() => { const w = {sent: [], url: location.href};
+  try { w.obs = new PerformanceObserver(l => { for (const e of l.getEntries())
+      if (/^(fetch|xmlhttprequest|beacon)$/.test(e.initiatorType)) w.sent.push(e.name.split('?')[0].slice(-60)); });
+    w.obs.observe({type: 'resource'}); } catch (x) { w.sent = null; }
+  window.__ecanClick = w; })()"""
+_CLICK_EFFECT_JS = r"""(() => { const w = window.__ecanClick;
+  if (!w) return {left: true, url: location.href};
+  try { w.obs && w.obs.disconnect(); } catch (x) {}
+  return {sent: w.sent, url_changed: location.href !== w.url, url: location.href}; })()"""
+
+
+def describe_click_effect(effect: Any) -> str:
+    """What the page did after a click, in words the agent can act on: above all whether it
+    sent the site anything, which tells a click that never landed from one that did."""
+    if not isinstance(effect, dict):
+        return "could not tell what the page did after the click"
+    if effect.get("left"):
+        return f"the page was replaced (now {str(effect.get('url'))[:120]})"
+    sent = effect.get("sent")
+    moved = f"; the page moved to {str(effect.get('url'))[:120]}" if effect.get("url_changed") else ""
+    if sent is None:
+        return "could not watch the page's requests" + moved
+    if sent:
+        names = ", ".join(dict.fromkeys(sent))[:300]
+        return f"the page sent {len(sent)} request(s) in 3 s ({names}){moved}"
+    if moved:
+        return moved[2:]
+    return ("the page sent nothing and stayed where it was in 3 s: the click did not reach the site, "
+            "so nothing was bought or saved by it")
+
+
+async def _page_hidden(send, sid) -> bool:
+    r = await send.Runtime.evaluate(params={"expression": "document.visibilityState", "returnByValue": True},
+                                    session_id=sid)
+    return (r.get("result") or {}).get("value") == "hidden"
+
+
+async def _show_page(client, sid, target_id) -> None:
+    """Un-minimize the window and bring the tab forward. Keeps the window's size."""
+    try:
+        win = await client.send.Browser.getWindowForTarget(params={"targetId": target_id})
+        if (win.get("bounds") or {}).get("windowState") == "minimized":
+            await client.send.Browser.setWindowBounds(params={"windowId": win["windowId"],
+                                                              "bounds": {"windowState": "normal"}})
+        await client.send.Page.bringToFront(session_id=sid)
+        await asyncio.sleep(0.5)
+        logger.info("[click_text] the page was hidden (minimized window or background tab); brought it to the front")
+    except Exception as e:
+        logger.warning(f"[click_text] could not bring the hidden page to the front: {type(e).__name__}: {e}")
 
 
 # Saved scripts (配方) for this run, part -> script with the product data filled in,
@@ -2722,7 +2796,10 @@ def describe_upload_change(before: Dict[str, Any], after: Dict[str, Any]) -> str
 async def upload_file(params: UploadFileAction, browser_session: BrowserSession,
                       available_file_paths: list[str], file_system: FileSystem) -> ActionResult:
     path = params.path
-    if path not in (available_file_paths or []) and path not in (browser_session.downloaded_files or []):
+    # list_files joins with os.path.join ('C:/dir\\f.csv'); compare paths, not spellings.
+    _norm = lambda p: os.path.normcase(os.path.normpath(str(p)))
+    _allowed = {_norm(p) for p in (available_file_paths or []) + (browser_session.downloaded_files or [])}
+    if _norm(path) not in _allowed:
         managed = file_system.get_file(path) if file_system and file_system.get_dir() else None
         if not managed:
             return ActionResult(error=f"upload_file: {path} is not one of the files you may upload")
@@ -2779,6 +2856,44 @@ async def upload_file(params: UploadFileAction, browser_session: BrowserSession,
     msg = (f"Uploaded {os.path.basename(path)} {how}, at [{where}]; "
            f"after {waited:.1f}s: {describe_upload_change(before, after)}")
     logger.info(f"[upload_file] {msg}")
+    return ActionResult(extracted_content=msg, include_in_memory=True, long_term_memory=msg)
+
+
+
+@custom_controller.action(
+    "Save a PNG picture of the element at index (e.g. a design / preview area) to a local .png path. "
+    "Use it to keep what the page shows, such as a product mock-up, as a file.",
+    param_model=SaveElementScreenshotAction,
+)
+async def save_element_screenshot(params: SaveElementScreenshotAction, browser_session: BrowserSession) -> ActionResult:
+    path = params.path
+    if not path.lower().endswith(".png") or not os.path.isdir(os.path.dirname(os.path.abspath(path))):
+        return ActionResult(error=f"save_element_screenshot: {path} must be a .png in an existing folder")
+    node = await browser_session.get_element_by_index(params.index)
+    if node is None:
+        return ActionResult(error=f"save_element_screenshot: no element {params.index}; read the page again")
+    try:
+        cdp = await browser_session.cdp_client_for_node(node)
+        send, sid = cdp.cdp_client.send, cdp.session_id
+        oid = (await send.DOM.resolveNode(params={"backendNodeId": node.backend_node_id}, session_id=sid))["object"]["objectId"]
+        r = await send.Runtime.callFunctionOn(params={
+            "objectId": oid, "returnByValue": True,
+            "functionDeclaration": "function () { this.scrollIntoView({block: 'center'}); const b = this.getBoundingClientRect(); "
+                                   "return {x: b.left + scrollX, y: b.top + scrollY, w: b.width, h: b.height}; }"},
+            session_id=sid)
+        b = (r.get("result") or {}).get("value") or {}
+        if not b.get("w") or not b.get("h"):
+            return ActionResult(error=f"save_element_screenshot: element {params.index} has no size on the page")
+        shot = await send.Page.captureScreenshot(params={
+            "format": "png", "captureBeyondViewport": True,
+            "clip": {"x": b["x"], "y": b["y"], "width": b["w"], "height": b["h"], "scale": 1}}, session_id=sid)
+        import base64
+        with open(path, "wb") as fh:
+            fh.write(base64.b64decode(shot["data"]))
+    except Exception as e:
+        return ActionResult(error=f"save_element_screenshot: {type(e).__name__}: {e}")
+    msg = f"Saved a {int(b['w'])}x{int(b['h'])} picture of element {params.index} to {path}"
+    logger.info(f"[save_element_screenshot] {msg}")
     return ActionResult(extracted_content=msg, include_in_memory=True, long_term_memory=msg)
 
 

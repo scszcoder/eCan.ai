@@ -1507,6 +1507,80 @@ def clear_consumed_response_text(
     )
 
 
+_UNFINISHED_RE = re.compile(r"\b(loading|not (yet )?(finished )?loaded|skeleton|placeholders?|spinner)\b", re.I)
+EARLY_DONE_PUSHBACK = (
+    "Not finished: you are ending after {step} of {max_steps} steps and your report says the work is not "
+    "done. If a page was still loading, wait a few seconds and look again; then carry on with the task. "
+    "Call done again only when the goal is done or a stop rule (sign-in, CAPTCHA, verification) applies.")
+UNSEEN_DONE_PUSHBACK = (
+    "Not finished: you are ending before doing anything on the page, so your report is not from the site. "
+    "Open the pages the task names and read them first; then report what they show.")
+
+
+def _reports_unfinished(params: dict) -> bool:
+    """A done() whose report says the work did not get done: success=false, a JSON report with
+    "success": false, or a page that had not loaded."""
+    if params.get("success") is False:
+        return True
+    text = params.get("text")
+    if text is None:
+        text = json.dumps(params.get("data"), ensure_ascii=False, default=str)
+    text = str(text or "")
+    try:
+        report = json.loads(text)
+    except Exception:
+        report = None
+    if isinstance(report, dict) and report.get("success") is False:
+        return True
+    return bool(_UNFINISHED_RE.search(text))
+
+
+def _install_early_done_guard(agent, max_steps: int, pushbacks: int = 3) -> None:
+    """Send a browser step back to work when it ends early with the work undone.
+
+    gpt-6-luna ended a listing step after 3 of 100 steps because Seller Hub was still loading
+    (2026-11-19), though its prompt said to wait, and after the fix quit again at 53 of 100 with
+    the form half filled. While a quarter of the step budget is left, a done() that reports
+    unfinished work is refused (up to *pushbacks* times) with a note to wait and carry on; a
+    done() near the end of the budget, or after that, is taken as is. Wraps this agent's own
+    multi_act: actions run on the shared controller, which other nodes use too.
+
+    A done() before any other action is refused the same way: the Shopify check answered
+    "0 orders" at step 1 without opening a page, while orders waited (2026-11-24)."""
+    orig = getattr(agent, "multi_act", None)
+    if orig is None or getattr(orig, "_ecan_early_done_guard", False):
+        return
+    refused = [0]
+    acted = [False]
+
+    async def guarded(actions, *args, **kwargs):
+        try:
+            step = int(getattr(getattr(agent, "state", None), "n_steps", 0) or 0)
+            done = next((d["done"] for d in (a.model_dump(exclude_unset=True) for a in actions or [])
+                         if isinstance(d.get("done"), dict)), None)
+        except Exception:
+            done, step = None, 0
+        unseen = done is not None and not acted[0] and len(actions or []) == 1
+        if (done is not None and refused[0] < pushbacks and step <= max(4, max_steps - max_steps // 4)
+                and (unseen or _reports_unfinished(done))):
+            refused[0] += 1
+            why = "nothing was done on the page yet" if unseen else "the report says the work is not done"
+            logger.info(f"[BrowserAutomation] early done at step {step}/{max_steps} refused "
+                        f"({refused[0]}/{pushbacks}): {why}")
+            from browser_use.agent.views import ActionResult
+            note = UNSEEN_DONE_PUSHBACK if unseen else EARLY_DONE_PUSHBACK.format(step=step, max_steps=max_steps)
+            return [ActionResult(error=note)]
+        if done is None:
+            acted[0] = True
+        return await orig(actions, *args, **kwargs)
+
+    guarded._ecan_early_done_guard = True
+    try:
+        object.__setattr__(agent, "multi_act", guarded)
+    except Exception as e:
+        logger.debug(f"[BrowserAutomation] early done guard not installed: {e}")
+
+
 async def run_agent_with_dispatch(
     agent: Any,
     *,
@@ -1578,6 +1652,8 @@ async def run_agent_with_dispatch(
             _elapsed = time.time() - _start_time
             logger.info(f"[DEBUG_TIMEOUT] _run_agent_call COMPLETED (no timeout): elapsed={_elapsed:.1f}s")
             return result
+
+    _install_early_done_guard(agent, node_max_steps or 30)
 
     agent_class_name = agent.__class__.__name__
     needs_step_patch = bool(hasattr(agent, "step")) and (
@@ -3411,6 +3487,12 @@ async def acquire_or_reuse_local_agent(
         # This run's model: the last run may have ended escalated to a stronger one.
         if llm is not None and getattr(cached, "llm", None) is not llm:
             cached.llm, cached._fallback_llm, cached._using_fallback_llm = llm, None, False
+            # The extract action's model too: browser-use defaults it to the first
+            # run's llm, which carries that run's (now set) cancellation event, so
+            # every extract in a later run was cancelled before its LLM call.
+            _settings = getattr(cached, "settings", None)
+            if _settings is not None and not agent_kwargs.get("page_extraction_llm"):
+                _settings.page_extraction_llm = llm
         # CDP mode: re-bind the (possibly recreated) session onto the
         # cached agent.  No-op on new-chromium (caller passes None).
         if browser_session is not None:
@@ -4672,6 +4754,55 @@ def _resolve_product_dir(state: dict | None) -> str | None:
     return None
 
 
+_final_answer_formats: dict = {}
+
+
+def _final_answer_as_done(fmt):
+    """Accept a bare final answer from a model that ignored the action schema.
+
+    Some providers don't enforce the strict json_schema, and the model then
+    replies with the task's own answer JSON (e.g. ``{"all_done": true, ...}``)
+    instead of ``{"action": [{"done": ...}]}``. browser-use rejects that, and
+    after max_failures the node fails with the answer thrown away (2026-11-14:
+    the eBay drafter's and the Google Ads runner's checks, both after reading
+    the page). A JSON object without ``action`` becomes a ``done`` action with
+    that JSON as its text; anything else still fails validation as before.
+    """
+    try:
+        from pydantic import BaseModel, ValidationError
+        if not (isinstance(fmt, type) and issubclass(fmt, BaseModel) and 'action' in fmt.model_fields):
+            return fmt
+    except Exception:
+        return fmt
+    if fmt in _final_answer_formats:
+        return _final_answer_formats[fmt]
+
+    def model_validate_json(cls, data, *args, **kwargs):
+        try:
+            return fmt.model_validate_json(data, *args, **kwargs)
+        except ValidationError:
+            try:
+                answer = json.loads(data)
+            except Exception:
+                answer = None
+            if not isinstance(answer, dict) or not answer or 'action' in answer:
+                raise
+            # A bare ACTION ({"wait": {"seconds": 8}}) is run as that action: taken as "done",
+            # it ended a store check mid-way with the action as its report (2026-11-18).
+            try:
+                return fmt.model_validate({'action': [{k: v} for k, v in answer.items()]})
+            except ValidationError:
+                pass
+            logger.warning(f"[BrowserAutomation] model replied with a bare final answer "
+                           f"(keys={list(answer)[:6]}); taking it as done")
+            text = data if isinstance(data, str) else data.decode('utf-8', 'replace')
+            return fmt.model_validate({'action': [{'done': {'text': text.strip(), 'success': True}}]})
+
+    tolerant = type(fmt.__name__, (fmt,), {'model_validate_json': classmethod(model_validate_json)})
+    _final_answer_formats[fmt] = tolerant
+    return tolerant
+
+
 def _trace_llm_calls(llm, provider: str, model: str, task_id: str | None = None):
     """Wrap the browser LLM so a failed call names itself.
 
@@ -4696,6 +4827,11 @@ def _trace_llm_calls(llm, provider: str, model: str, task_id: str | None = None)
         async def traced(*args, **kwargs):
             _t0 = _time.time()
             logger.info(f"[LLM-TRACE] ainvoke start provider={provider} model={model}")
+            # browser-use's token tracker wraps ainvoke too and passes it positionally.
+            if 'output_format' in kwargs:
+                kwargs['output_format'] = _final_answer_as_done(kwargs['output_format'])
+            elif len(args) > 1:
+                args = (args[0], _final_answer_as_done(args[1])) + tuple(args[2:])
             try:
                 result = await original(*args, **kwargs)
                 logger.info(
@@ -6468,6 +6604,9 @@ class BrowserRunSession:
         # A page script that loops is stopped after 30 s instead of freezing the tab.
         from agent.ec_skills.browser_use_extension.eval_timeout_patch import install as _install_eval_timeout
         _install_eval_timeout()
+        # An iframe removed while the page is read no longer blanks the whole page.
+        from agent.ec_skills.browser_use_extension.vanished_frame_patch import install as _install_vanished_frame
+        _install_vanished_frame()
 
         # NOTE (2026-05-11): the "serialize browser-use's get_browser_state_summary
         # via the per-session CDP operation lock" patch was REMOVED — it was
@@ -6635,6 +6774,16 @@ class BrowserRunSession:
         # model is contacted and carries its own 30s event timeout, so a slow
         # DOM/screenshot looks exactly like an LLM failure in the logs.
         _trace_browser_state(browser_session, use_vision=self.ctx.node_use_vision)
+
+        # Paint-order filtering (dropping elements covered by others) is a pure-Python pass
+        # over pairs of elements that holds the event loop. On Shopify's orders list (about
+        # 2,900 elements) it took each page read from 5 s to 12 s on its own, and inside
+        # eCan past the 45 s event budget: six reads in a row failed (2026-11-28). A click on
+        # a covered element is already handled by click_text.
+        try:
+            browser_session.browser_profile.paint_order_filtering = False
+        except Exception as _po_exc:
+            logger.debug(f"[BrowserAutomation] paint-order filtering left on: {_po_exc}")
 
         if browser_session and self.ctx.browser_driver_setting == 'native':
             log_msg = f"[BrowserAutomation] Connected to browser session: {getattr(browser_session, 'id', 'unknown')}"
@@ -7146,19 +7295,29 @@ class BrowserRunSession:
                 or None
             )
 
+        # A site's human check pauses the run for the owner instead of ending it.
+        from agent.ec_skills.browser_node import human_check as _human_check
+        _hc_profile = ""
+        if "@browser_profile_id=" in (browser_scope_key or ""):
+            _hc_profile = browser_scope_key.split("@browser_profile_id=", 1)[1].split("@", 1)[0]
+        _hc_attr, _hc_orig = _human_check.install(agent, self.state, _hc_profile, cancellation_event)
+
         # 4-way agent.run() dispatch (cloud/privacy native, simple
         # cancel wrapper, full step patch, plain).  See helper.
-        history = await _run_agent_dispatch_helper(
-            agent,
-            agent_kwargs=agent_kwargs,
-            cancellation_event=cancellation_event,
-            step_focus_target=_step_focus_target,
-            abort_when_pre_dispatched=_abort_when_pre_dispatched,
-            pre_dispatch_flag_attr=_pre_dispatch_flag_attr,
-            dom_focus_selector=self.ctx.node_dom_focus_selector,
-            node_max_steps=self.ctx.node_max_steps,
-            node_timeout_seconds=self.ctx.node_timeout_seconds,
-        )
+        try:
+            history = await _run_agent_dispatch_helper(
+                agent,
+                agent_kwargs=agent_kwargs,
+                cancellation_event=cancellation_event,
+                step_focus_target=_step_focus_target,
+                abort_when_pre_dispatched=_abort_when_pre_dispatched,
+                pre_dispatch_flag_attr=_pre_dispatch_flag_attr,
+                dom_focus_selector=self.ctx.node_dom_focus_selector,
+                node_max_steps=self.ctx.node_max_steps,
+                node_timeout_seconds=self.ctx.node_timeout_seconds,
+            )
+        finally:
+            setattr(agent, _hc_attr, _hc_orig)
         return await self._finalize_result(
             agent=agent,
             history=history,

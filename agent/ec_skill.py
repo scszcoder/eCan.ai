@@ -901,6 +901,9 @@ def node_builder(node_fn, node_name, skill_name, owner, bp_manager, default_retr
                 
                 # Execute the actual node function
                 result = _call_node_fn(node_fn, state, runtime, store)
+                # A retry that succeeds clears the earlier attempt's error; it was still raised
+                # after the run's report had been saved, and the run ended without its email (2026-11-28).
+                last_exc = None
                 break  # success - exit retry loop
                 
             except Exception as e:
