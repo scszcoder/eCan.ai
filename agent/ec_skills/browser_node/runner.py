@@ -3120,6 +3120,53 @@ async def reattach_session_targets(browser_session: Any) -> bool:
         return False
 
 
+async def close_hung_tabs(browser_session: Any, candidates: list, *, timeout: float = 10.0,
+                          max_probes: int = 3) -> tuple[str | None, set]:
+    """Find the first of ``candidates`` whose page still answers, closing the hung ones before it.
+
+    A Shopify product tab whose page stopped responding stayed the agent's focus, and every
+    page read of the run timed out until it was closed by hand (2026-12-01). Each tab is
+    asked to evaluate ``1`` over a throwaway CDP client; one that gives no answer within
+    ``timeout`` is closed (the browser closes it even when its page is hung), but never the
+    last tab, which would close the store's window. A tab that fails some other way is
+    skipped, not closed. Returns ``(first tab that answered or None, closed tab ids)``.
+    """
+    cdp_url = getattr(browser_session, "cdp_url", None)
+    if not cdp_url or not candidates:
+        return None, set()
+    closed, client = set(), None
+    try:
+        from cdp_use import CDPClient
+        client = CDPClient(url=_debugger_ws_url(cdp_url))
+        await asyncio.wait_for(client.start(), timeout=5.0)
+        for tid in candidates[:max_probes]:
+            try:
+                attach = await asyncio.wait_for(
+                    client.send_raw("Target.attachToTarget", {"targetId": tid, "flatten": True}), timeout=5.0)
+                sid = attach.get("sessionId") if isinstance(attach, dict) else None
+                await asyncio.wait_for(
+                    client.send_raw("Runtime.evaluate", {"expression": "1"}, session_id=sid), timeout=timeout)
+                return tid, closed
+            except asyncio.TimeoutError:
+                if len(candidates) - len(closed) <= 1:
+                    logger.warning(f"[BrowserAutomation] tab ...{tid[-4:]} is not responding; it is the only tab, left open")
+                    continue
+                await asyncio.wait_for(client.send_raw("Target.closeTarget", {"targetId": tid}), timeout=5.0)
+                closed.add(tid)
+                logger.warning(f"[BrowserAutomation] closed tab ...{tid[-4:]}: its page gave no answer in {timeout:.0f}s")
+            except Exception as exc:
+                logger.info(f"[BrowserAutomation] could not check tab ...{tid[-4:]}: {exc}")
+    except Exception as exc:
+        logger.info(f"[BrowserAutomation] hung-tab check skipped: {exc}")
+    finally:
+        if client is not None:
+            try:
+                await client.stop()
+            except Exception:
+                pass
+    return None, closed
+
+
 async def run_cdp_focus_preflight(
     browser_session: Any,
     *,
@@ -3273,8 +3320,22 @@ async def run_cdp_focus_preflight(
     except Exception:
         assignment_target_focus = None
 
+    # A hung tab would time out every page read of the run: check the tabs in the order
+    # they would be picked and close the hung ones. An assignment's chat tab is never closed.
+    answering = None
+    if not assignment_target_focus:
+        _order = list(dict.fromkeys(t for t in (cur_focus if valid_cur_focus else None,
+                                                last_known_focus_target_id if valid_last_focus else None,
+                                                *page_target_ids) if t))
+        answering, _closed = await close_hung_tabs(browser_session, _order)
+        page_target_ids = [t for t in page_target_ids if t not in _closed]
+        valid_cur_focus = valid_cur_focus and cur_focus not in _closed
+        valid_last_focus = valid_last_focus and last_known_focus_target_id not in _closed
+
     if assignment_target_focus:
         target_focus = assignment_target_focus
+    elif answering:
+        target_focus = answering
     elif valid_cur_focus:
         target_focus = cur_focus
     elif valid_last_focus:
