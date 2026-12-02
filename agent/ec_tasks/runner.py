@@ -7703,6 +7703,13 @@ class TaskRunner(Generic[Context]):
             # Check task cancellation
             if current_task and current_task.is_cancelled():
                 logger.info(f"[WORKER] Task {current_task.name} cancelled")
+                # A one-off cancelled before its run finished (a blocked run cleared by force) is
+                # removed too: left queued, every new request for that store answered "already
+                # queued" and nothing ran while 3 orders waited for labels (2026-12-01).
+                _meta = current_task.metadata if isinstance(current_task.metadata, dict) else {}
+                if _meta.get("one_off") and current_task in (getattr(self.agent, "tasks", None) or []):
+                    from agent.ec_tasks.one_off import retire as _retire_one_off
+                    _retire_one_off(self.agent, current_task, False)
                 break
             
             loop_count += 1
