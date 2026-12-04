@@ -73,3 +73,25 @@ def test_agent_evicted_mid_run_is_scrubbed_only_after_its_run(cache, monkeypatch
     gc.collect()
     assert heavy() is None
     assert len(bn_agent._DEFERRED_SCRUB) == 0
+
+
+def test_an_agent_evicted_mid_run_is_not_stopped(cache):
+    # Six stores started at once after a restart; the fifth agent's eviction stopped
+    # Shopify's label agent on the label page before it bought anything (2026-12-03).
+    agent, _ = _agent_with_heavy_state()
+    agent._ecan_run_active = True
+    _cache("node:buy_labels", agent)
+    _cache("node:other", object())
+    bh._evict_bu_agent_if_needed()
+    assert "node:buy_labels" not in bh.cached_bu_agents
+    assert not agent.state.stopped
+
+
+def test_an_idle_evicted_agent_is_still_stopped(cache):
+    agent, _ = _agent_with_heavy_state()
+    stopped = []
+    agent.stop = lambda: stopped.append(True)
+    _cache("node:idle", agent)
+    _cache("node:other", object())
+    bh._evict_bu_agent_if_needed()
+    assert stopped == [True]

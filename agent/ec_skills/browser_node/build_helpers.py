@@ -112,8 +112,10 @@ def _evict_bu_agent_if_needed() -> None:
                 f"[build_helpers] EVICTED cached_bu_agents entry '{oldest_key}' "
                 f"to prevent memory leak (cache size: {len(cached_bu_agents)}/{_MAX_BU_AGENTS_CACHE_SIZE})"
             )
-            # Try to clean up the agent if it has a cleanup method
-            if agent is not None:
+            # Try to clean up the agent if it has a cleanup method. Never one mid-run: six
+            # stores started at once after a restart, and a fifth agent stopped Shopify's
+            # label agent on the label page before it bought anything (2026-12-03).
+            if agent is not None and not getattr(agent, "_ecan_run_active", False):
                 try:
                     if hasattr(agent, 'stop'):
                         agent.stop()
