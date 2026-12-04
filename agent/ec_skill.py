@@ -5,6 +5,7 @@ from typing import  Annotated
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 from langgraph.graph import StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.channels.last_value import LastValue
 from typing import List, Any, Annotated, Literal
 import uuid
 from langmem.short_term import RunningSummary
@@ -383,43 +384,63 @@ class FileAttachment(TypedDict):
     data: bytes
 
 
+class LastWriteWins(LastValue):
+    """A state key that keeps the last value written in a step.
+
+    Every node returns the whole state, so two branches that run in the same step
+    (a start that fans out to two loops) both write every key, and LangGraph's
+    default LastValue raised "Can receive only one value per step" and failed the
+    run: tiktok_after_sales_daily, every scheduled run (2026-12-01). One write per
+    step behaves exactly like LastValue.
+    """
+
+    def __eq__(self, value: object) -> bool:
+        return isinstance(value, LastWriteWins)
+
+    def update(self, values) -> bool:
+        if not values:
+            return False
+        self.value = values[-1]
+        return True
+
+
 # State for LangGraph
 class NodeState(TypedDict):
-    input: str
-    attachments: List[FileAttachment]
-    prompts: List[dict]
-    prompt_refs: dict
-    history: List[Any]              #raw history
-    summary: RunningSummary | None
-    messages: List[Any]
-    threads: List[dict]
-    events: List[dict]
-    this_node: str
-    attributes: dict
-    result: dict
-    tool_calls: List[dict]
-    tool_result: dict
-    http_response: dict
-    cli_input: dict
-    cli_results: dict
-    error: str
-    retries: int
-    condition: bool
-    private: bool
-    condition_vars: dict
-    loop_end_vars: dict
-    case: str
-    goals: List[Goal]
-    next_action: str
-    breakpoint: bool
-    py_script: str
-    ts_script: str
-    shell_script: str
-    task_start_time: str
-    max_steps: int
-    n_steps: int
-    node_start_time: str
-    metadata: dict
+    input: Annotated[str, LastWriteWins]
+    attachments: Annotated[List[FileAttachment], LastWriteWins]
+    prompts: Annotated[List[dict], LastWriteWins]
+    prompt_refs: Annotated[dict, LastWriteWins]
+    history: Annotated[List[Any], LastWriteWins]              #raw history
+    summary: Annotated[RunningSummary | None, LastWriteWins]
+    messages: Annotated[List[Any], LastWriteWins]
+    threads: Annotated[List[dict], LastWriteWins]
+    events: Annotated[List[dict], LastWriteWins]
+    this_node: Annotated[str, LastWriteWins]
+    attributes: Annotated[dict, LastWriteWins]
+    result: Annotated[dict, LastWriteWins]
+    tool_calls: Annotated[List[dict], LastWriteWins]
+    tool_result: Annotated[dict, LastWriteWins]
+    http_response: Annotated[dict, LastWriteWins]
+    cli_input: Annotated[dict, LastWriteWins]
+    cli_results: Annotated[dict, LastWriteWins]
+    error: Annotated[str, LastWriteWins]
+    retries: Annotated[int, LastWriteWins]
+    condition: Annotated[bool, LastWriteWins]
+    private: Annotated[bool, LastWriteWins]
+    condition_vars: Annotated[dict, LastWriteWins]
+    loop_end_vars: Annotated[dict, LastWriteWins]
+    case: Annotated[str, LastWriteWins]
+    goals: Annotated[List[Goal], LastWriteWins]
+    next_action: Annotated[str, LastWriteWins]
+    breakpoint: Annotated[bool, LastWriteWins]
+    py_script: Annotated[str, LastWriteWins]
+    ts_script: Annotated[str, LastWriteWins]
+    shell_script: Annotated[str, LastWriteWins]
+    task_start_time: Annotated[str, LastWriteWins]
+    max_steps: Annotated[int, LastWriteWins]
+    n_steps: Annotated[int, LastWriteWins]
+    node_start_time: Annotated[str, LastWriteWins]
+    metadata: Annotated[dict, LastWriteWins]
 
 
 class ToT_Context(TypedDict):
