@@ -68,11 +68,14 @@ def order(day_dir: str, order_id: str) -> Dict[str, Any]:
 
 
 def handled_before(label_root: str, order_id: str, today: str, days: int = 14):
-    """(day, entry) of the latest earlier day whose label folder filed and printed this order, or None.
+    """(day, entry) of the latest day, today or one of the *days* before, whose label folder filed
+    and printed this order, or None.
 
     A store keeps listing an order with a bought label until it ships, so the next day's run saw
-    yesterday's label again and printed it a second time (Etsy, 2026-11-24)."""
-    for day in sorted(earlier_days(label_root, today, days), reverse=True):
+    yesterday's label again and printed it a second time (Etsy, 2026-11-24). A second run the
+    same day did the same: Shopify #1104, printed in the morning, printed again at 17:27
+    (2026-12-04)."""
+    for day in sorted(_days_through_today(label_root, today, days), reverse=True):
         entry = order(os.path.join(label_root, day), order_id)
         if entry.get("printed"):
             return day, entry
@@ -80,9 +83,9 @@ def handled_before(label_root: str, order_id: str, today: str, days: int = 14):
 
 
 def handled_recently(label_root: str, today: str, days: int = 14) -> List[str]:
-    """Orders filed and printed on one of the *days* before *today*."""
+    """Orders filed and printed today or on one of the *days* before."""
     done = set()
-    for day in earlier_days(label_root, today, days):
+    for day in _days_through_today(label_root, today, days):
         done |= {k for k, v in (load(os.path.join(label_root, day)).get("orders") or {}).items() if v.get("printed")}
     return sorted(done)
 
@@ -100,6 +103,11 @@ def filed_unprinted(label_root: str, today: str, days: int = 3) -> List[tuple]:
             if v.get("file") and not v.get("printed") and os.path.exists(v["file"]):
                 out.append((day_dir, oid, v["file"]))
     return out
+
+
+def _days_through_today(label_root: str, today: str, days: int) -> List[str]:
+    return earlier_days(label_root, today, days) + (
+        [today] if os.path.isdir(os.path.join(label_root, today)) else [])
 
 
 def earlier_days(label_root: str, today: str, days: int) -> List[str]:

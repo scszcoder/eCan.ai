@@ -12,14 +12,23 @@ def test_an_order_printed_yesterday_is_found(tmp_path):
     assert ws.handled_recently(root, "2026-11-24") == ["1000000001"]
 
 
-def test_today_and_old_days_do_not_count(tmp_path):
+def test_old_days_do_not_count(tmp_path):
     root = str(tmp_path)
-    ws.update_order(str(tmp_path / "2026-11-24"), "1", printed=True)
     ws.update_order(str(tmp_path / "2026-10-01"), "2", printed=True)
     (tmp_path / "originals").mkdir()
     assert ws.handled_recently(root, "2026-11-24") == []
-    assert ws.handled_before(root, "1", "2026-11-24") is None
+    assert ws.handled_before(root, "2", "2026-11-24") is None
     assert ws.handled_recently(str(tmp_path / "missing"), "2026-11-24") == []
+
+
+def test_an_order_printed_earlier_today_is_found(tmp_path):
+    # A second run the same day saw the store still listing it and printed it again.
+    root = str(tmp_path)
+    ws.update_order(str(tmp_path / "2026-11-24"), "1", status="purchased", file="a.pdf", printed=True)
+    ws.update_order(str(tmp_path / "2026-11-24"), "3", status="purchased", file="b.pdf")
+    assert ws.handled_before(root, "1", "2026-11-24") == ("2026-11-24", ws.order(str(tmp_path / "2026-11-24"), "1"))
+    assert ws.handled_before(root, "3", "2026-11-24") is None
+    assert ws.handled_recently(root, "2026-11-24") == ["1"]
 
 
 def test_a_label_filed_but_never_printed_today_or_earlier_is_found(tmp_path):
