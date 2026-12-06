@@ -283,6 +283,25 @@ def pending_browser_work(limit: int = 12) -> str:
     return "; ".join(sorted(out)[:limit]) or "none"
 
 
+async def release_unstarted_session(session, start_task) -> None:
+    """Let go of a session whose start() was given up on, without closing its browser.
+
+    bubus runs every EventBus's events under one process-wide lock, so a start stuck in a
+    handler holds up every other store's session. After a restart on 2026-12-04 TikTok's
+    start hung in a TabCreatedEvent handler waiting on its browser, and Shopify's start on a
+    healthy browser timed out behind it. Closing the session's own debugger connection fails
+    the handler's pending calls; stopping its bus cancels whatever still waits."""
+    for _stop in (
+        lambda: getattr(session, "_cdp_client_root", None).stop(),
+        lambda: session.event_bus.stop(timeout=0, clear=True),
+    ):
+        try:
+            await asyncio.wait_for(_stop(), timeout=5)
+        except Exception as exc:
+            logger.debug(f"[BrowserAutomation] releasing unstarted session: {exc}")
+    start_task.cancel()
+
+
 def is_session_started(session) -> bool:
     """Check BrowserSession is fully started (CDP root client ready).
 
@@ -1355,6 +1374,9 @@ async def get_or_create_browser_session(
                                     logger.error(
                                         f"[BrowserAutomation] start() did not finish for "
                                         f"{auto_browser.browser_session.id}: {_detail}"
+                                    )
+                                    await release_unstarted_session(
+                                        auto_browser.browser_session, _start_task
                                     )
                                     # Never hand this half-started session to a later run.
                                     try:
