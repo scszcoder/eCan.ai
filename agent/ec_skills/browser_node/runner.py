@@ -4818,6 +4818,17 @@ def _resolve_product_dir(state: dict | None) -> str | None:
 _final_answer_formats: dict = {}
 
 
+def _index_shorthand(actions):
+    """*actions* with ``{"click": 1777166}`` read as ``{"click": {"index": 1777166}}``, or None
+    when there is no such shorthand. The Shopify store check's model sent it 22 times in one
+    run, each a failed step (2026-12-08)."""
+    if not isinstance(actions, list):
+        return None
+    fixed = [{k: {'index': v} if type(v) is int else v for k, v in a.items()}
+             if isinstance(a, dict) else a for a in actions]
+    return fixed if fixed != actions else None
+
+
 def _final_answer_as_done(fmt):
     """Accept a bare final answer from a model that ignored the action schema.
 
@@ -4846,12 +4857,18 @@ def _final_answer_as_done(fmt):
                 answer = json.loads(data)
             except Exception:
                 answer = None
-            if not isinstance(answer, dict) or not answer or 'action' in answer:
+            if not isinstance(answer, dict) or not answer:
                 raise
+            if 'action' in answer:
+                fixed = _index_shorthand(answer['action'])
+                if fixed is None:
+                    raise
+                return fmt.model_validate({**answer, 'action': fixed})
             # A bare ACTION ({"wait": {"seconds": 8}}) is run as that action: taken as "done",
             # it ended a store check mid-way with the action as its report (2026-11-18).
             try:
-                return fmt.model_validate({'action': [{k: v} for k, v in answer.items()]})
+                return fmt.model_validate({'action': _index_shorthand([answer]) or
+                                                     [{k: v} for k, v in answer.items()]})
             except ValidationError:
                 pass
             logger.warning(f"[BrowserAutomation] model replied with a bare final answer "

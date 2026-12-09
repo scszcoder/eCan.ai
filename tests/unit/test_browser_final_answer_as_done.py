@@ -46,3 +46,15 @@ def test_a_bare_action_runs_as_that_action_not_as_the_final_answer():
     out = _final_answer_as_done(FMT).model_validate_json('{"wait": {"seconds": 8}}')
     act = out.action[0].model_dump(exclude_none=True)
     assert "wait" in act and "done" not in act
+
+
+def test_an_element_number_given_alone_is_taken_as_its_index():
+    # 2026-12-08: the Shopify store check's model sent {"click": 1777166} for
+    # {"click": {"index": 1777166}}, 22 times in one run; each was a failed step.
+    out = _final_answer_as_done(FMT).model_validate_json(
+        '{"thinking": "", "next_goal": "open it", "action": [{"click": 1777166}]}')
+    assert out.action[0].model_dump(exclude_none=True)["click"]["index"] == 1777166
+    out = _final_answer_as_done(FMT).model_validate_json('{"click": 5173}')
+    assert out.action[0].model_dump(exclude_none=True)["click"]["index"] == 5173
+    with pytest.raises(ValidationError):
+        _final_answer_as_done(FMT).model_validate_json('{"action": [{"navigate": 3}]}')
