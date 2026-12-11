@@ -686,16 +686,19 @@ def apply_task_vars(task, state) -> None:
         logger.warning(f"[apply_task_vars] failed (non-fatal): {e}")
 
 
-def _local_store_profile(store_id: str) -> str:
-    """THIS machine's login profile for ``store_id`` (its store catalog record), or ""."""
+def _local_store_profile(store_id: str) -> Optional[str]:
+    """THIS machine's login profile for ``store_id`` (its store catalog record), "" when the
+    store has none, or None when the catalog cannot be read (signed out: no main window)."""
     try:
         from app_context import AppContext
         mw = AppContext.get_main_window()
         svc = getattr(getattr(mw, "ec_db_mgr", None), "store_service", None)
-        rec = svc.get_store(store_id) if svc is not None else None
+        if svc is None:
+            return None
+        rec = svc.get_store(store_id)
         return str((rec or {}).get("browser_profile_id") or "").strip()
     except Exception:
-        return ""
+        return None
 
 
 def _skill_profiles(store_id: str) -> Dict[str, str]:
@@ -859,7 +862,12 @@ def _localize_browser_identity(task_vars, browser_identity, skill_name: str = ""
         return identity if identity else browser_identity
     # No profile named anywhere. If this task belongs to a store, give it its own
     # login profile now instead of letting it share the default browser.
-    if store_id:
+    # Not when the store list could not be read: signed out, the daily runs made every
+    # store a blank profile beside its signed-in one (2026-12-10).
+    if store_id and local is None:
+        logger.warning(f"[apply_task_vars] store {store_id!r}: the store list cannot be read "
+                       f"(signed out?); not creating a browser profile for it")
+    elif store_id:
         provisioned = _provision_store_profile(store_id, task_vars)
         if provisioned:
             identity["browser_profile_id"] = provisioned

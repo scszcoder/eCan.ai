@@ -128,3 +128,18 @@ def test_a_skill_with_its_own_profile_for_the_store_runs_there(monkeypatch):
     # A named profile this machine does not have is not used: the store's own login is.
     monkeypatch.setattr(prep, "_skill_profiles", lambda store_id: {"ads_runner": "gone"})
     assert prep._localize_browser_identity({"store_id": "shop-a"}, None, "ads_runner")["browser_profile_id"] == "shop-a-login"
+
+
+def test_no_profile_is_made_while_the_store_list_cannot_be_read(monkeypatch):
+    """Signed out, the app has no main window and so no store list. The daily runs then
+    took every store for one without a profile and made each a blank one (2026-12-10)."""
+    import app_context
+    monkeypatch.setattr(app_context.AppContext, "get_main_window", staticmethod(lambda: None))
+    monkeypatch.setattr(pr, "get_profile", lambda pid: None)
+    made = []
+    monkeypatch.setattr(pr, "make_profile", lambda pid, **kw: made.append(pid) or {"id": pid})
+    monkeypatch.setattr(pr, "save_profile", lambda prof, **kw: None)
+
+    out = prep._localize_browser_identity({"store_id": "shop-a"}, None)
+    assert made == []
+    assert not (out or {}).get("browser_profile_id")
