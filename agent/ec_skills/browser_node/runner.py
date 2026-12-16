@@ -1390,7 +1390,8 @@ def prepare_task_with_runtime_context(
     # 2. Runtime invocation input injection.
     runtime_input = extract_runtime_invocation_input(state)
     runtime_had_response_text = False
-    if runtime_input:
+    # A prompt with a {{current_invocation_input}} slot already holds it.
+    if runtime_input and runtime_input not in task:
         task = (
             f"{task}\n\n"
             f"## Current Invocation Input\n"
