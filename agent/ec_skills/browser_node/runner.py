@@ -6681,6 +6681,9 @@ class BrowserRunSession:
         # One-character labels (S, M, L, 是, 否) stay in the DOM the model sees.
         from agent.ec_skills.browser_use_extension.short_label_patch import install as _install_short_labels
         _install_short_labels()
+        # A field filled by a script (a select's read-only input) shows its current value.
+        from agent.ec_skills.browser_use_extension.field_value_patch import install as _install_field_values
+        _install_field_values()
         # A page script that loops is stopped after 30 s instead of freezing the tab.
         from agent.ec_skills.browser_use_extension.eval_timeout_patch import install as _install_eval_timeout
         _install_eval_timeout()
