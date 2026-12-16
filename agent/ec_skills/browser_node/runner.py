@@ -3545,6 +3545,8 @@ async def acquire_or_reuse_local_agent(
         for _cb in ("register_new_step_callback", "register_done_callback"):
             if agent_kwargs.get(_cb) is not None:
                 setattr(cached, _cb, agent_kwargs[_cb])
+        # This run's files: the cached list is the run that built the agent's.
+        cached.available_file_paths = agent_kwargs.get("available_file_paths") or []
         # This run's model: the last run may have ended escalated to a stronger one.
         if llm is not None and getattr(cached, "llm", None) is not llm:
             cached.llm, cached._fallback_llm, cached._using_fallback_llm = llm, None, False

@@ -68,3 +68,33 @@ def test_reused_agent_extracts_with_this_runs_model(monkeypatch):
     assert second is first
     assert second.llm is second_llm and second.settings.page_extraction_llm is second_llm
     _bh.cached_bu_agents.pop("test:extract_llm", None)
+
+
+class _FilesAgent(_FakeAgent):
+    def __init__(self, task, llm, controller, available_file_paths=None, **kw):
+        super().__init__(task, llm, controller, **kw)
+        self.available_file_paths = available_file_paths
+
+
+def test_reused_agent_may_upload_this_runs_files(monkeypatch):
+    """2026-12-15 hosonshop import: the run handed over 国外订单导入模版单子14.xlsx, but the
+    reused agent still listed the last run's 13.xlsx, so it refused to upload."""
+    monkeypatch.setattr("agent.ec_skills.browser_node.runner.reset_bu_agent_for_next_round",
+                        lambda *a, **k: None)
+
+    def acquire(files):
+        kwargs = {"keep_alive": True}
+        if files is not None:
+            kwargs["available_file_paths"] = files
+        return asyncio.run(acquire_or_reuse_local_agent(
+            AgentClass=_FilesAgent, task="t", llm=None, controller=None,
+            agent_kwargs=kwargs, bu_scope_key="test:files",
+            cached_bu_agents=_bh.cached_bu_agents, loop_history_mode="clear",
+            fp_profile=None, browser_session=None))
+
+    first = acquire(["C:/a/13.xlsx"])
+    second = acquire(["C:/a/14.xlsx"])
+    assert second is first
+    assert second.available_file_paths == ["C:/a/14.xlsx"]
+    assert acquire(None).available_file_paths == []    # a run with no files gets none
+    _bh.cached_bu_agents.pop("test:files", None)
