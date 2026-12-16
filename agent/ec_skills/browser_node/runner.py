@@ -6671,7 +6671,15 @@ class BrowserRunSession:
         except Exception as _afp_err:
             logger.warning(f"[BrowserAutomation] Failed to set available_file_paths: {_afp_err}")
 
-        logger.info(f"[BrowserAutomation] Agent kwargs: {agent_kwargs}")
+        # Site logins the skill named (prompt_refs.login_files), as secrets for their domain.
+        from agent.ec_skills.browser_node.site_login import login_secrets as _login_secrets
+        _secrets = _login_secrets(self.state)
+        if _secrets:
+            agent_kwargs["sensitive_data"] = _secrets
+            logger.info(f"[BrowserAutomation] Site login available for: {sorted(_secrets)}")
+
+        logger.info(f"[BrowserAutomation] Agent kwargs: "
+                    f"{ {k: ('<secrets>' if k == 'sensitive_data' else v) for k, v in agent_kwargs.items()} }")
         logger.debug("[BROWSER USE]Agent task:", task)
 
         # Apply extract-tool max_char_limit patch from max_input_tokens.
