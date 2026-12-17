@@ -2712,10 +2712,12 @@ class SkillEditorAgent:
         if selected_nodes and has_config_keyword:
             return True
         
-        # Check for node type mentions with config intent
+        # Check for node type mentions with config intent. Whole words only: a step id
+        # such as code_record_images is not "a code node" (it sent a workflow edit to the
+        # single-node configurator, which saw no script, hosonshop 2026-12-13).
         node_types = ["llm", "code", "http", "condition", "loop", "mcp"]
         for node_type in node_types:
-            if node_type in msg_lower and has_config_keyword:
+            if re.search(rf"(?<![\w-]){node_type}(?![\w-])", msg_lower) and has_config_keyword:
                 return True
         
         return False

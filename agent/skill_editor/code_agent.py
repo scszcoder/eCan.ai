@@ -590,8 +590,8 @@ run's first code node reads the answered entries and has the browser step update
 them, then marks them done. Stop only for what no guess can cover (no sign-in, no product at all).
 
 Where data is in `state`:
-- A browser_automation node's final answer: `state["tool_result"]["<node id>"]["final"]` (inside a
-  loop: `state["tool_result"]["<loop id>:<node id>"]["final"]`). It is a dict, or text containing the
+- A browser_automation node's final answer: `state["tool_result"]["<node id>"]["final"]`, also
+  inside a loop (the key is the plain node id). It is a dict, or text containing the
   JSON the prompt asked for: parse it with `json.loads` of the `{{...}}` part.
 - An llm node's JSON answer: `state["result"]["llm_result"]`.
 - Your own values: keep them in `state["attributes"]["<name>"]`.
@@ -802,8 +802,11 @@ Built in: navigate, click, input text, scroll, send keys, read/extract the page.
 - bu_send_email(to, subject, body_text): text only, no attachments; put file paths in the body.
 
 ### SAFETY RULES (copy into every browser prompt):
-- Use the login already in the browser; never type or ask for a password. On a login page, stop and
-  return {{"status": "login_needed"}}.
+- Use the login already in the browser. Only when the user gave a file with the site's login, the code
+  node before the step sets state.setdefault("prompt_refs", {{}})["login_files"] = {{"<site domain>":
+  "<that file's path>"}}, and the prompt says: on that site's login page, type <secret>login_user</secret>
+  and <secret>login_password</secret> and sign in (the model never sees the values). Otherwise never
+  type or ask for a password: on a login page, stop and return {{"status": "login_needed"}}.
 - Never solve a CAPTCHA or human verification; stop and report it.
 - Act only on the items in the Current Invocation Input; never touch other orders, listings or messages.
 - Do an irreversible action (submit, push, cancel, pay, send) only when it is this step's goal; retry a
@@ -1103,8 +1106,8 @@ run's first code node reads the answered entries and has the browser step update
 them, then marks them done. Stop only for what no guess can cover (no sign-in, no product at all).
 
 Where data is in `state`:
-- A browser_automation node's final answer: `state["tool_result"]["<node id>"]["final"]` (inside a
-  loop: `state["tool_result"]["<loop id>:<node id>"]["final"]`). It is a dict, or text containing the
+- A browser_automation node's final answer: `state["tool_result"]["<node id>"]["final"]`, also
+  inside a loop (the key is the plain node id). It is a dict, or text containing the
   JSON the prompt asked for: parse it with `json.loads` of the `{{...}}` part.
 - An llm node's JSON answer: `state["result"]["llm_result"]`.
 - Your own values: keep them in `state["attributes"]["<name>"]`.
@@ -1181,8 +1184,11 @@ Built in: navigate, click, input text, scroll, send keys, read/extract the page.
 - bu_send_email(to, subject, body_text): text only, no attachments; put file paths in the body.
 
 ### SAFETY RULES (copy into every browser prompt):
-- Use the login already in the browser; never type or ask for a password. On a login page, stop and
-  return {{"status": "login_needed"}}.
+- Use the login already in the browser. Only when the user gave a file with the site's login, the code
+  node before the step sets state.setdefault("prompt_refs", {{}})["login_files"] = {{"<site domain>":
+  "<that file's path>"}}, and the prompt says: on that site's login page, type <secret>login_user</secret>
+  and <secret>login_password</secret> and sign in (the model never sees the values). Otherwise never
+  type or ask for a password: on a login page, stop and return {{"status": "login_needed"}}.
 - Never solve a CAPTCHA or human verification; stop and report it.
 - Act only on the items in the Current Invocation Input; never touch other orders, listings or messages.
 - Do an irreversible action (submit, push, cancel, pay, send) only when it is this step's goal; retry a
@@ -1293,7 +1299,11 @@ Respond with ONLY the changes (diff), NOT the entire flowgram:
 }}
 
 For modified_nodes: only include fields that changed. Nested dicts are deep-merged.
-Arrays (blocks, internal_edges, conditions) are replaced entirely — include the full array.
+A loop's blocks are merged by id (send only the changed inner nodes); other arrays
+(internal_edges, conditions) are replaced entirely — include the full array.
+When you change a code node, put the whole new script in config.script.content and copy every
+line you were not asked to change exactly as it is: file names, quoted text, Chinese words and
+spellings that look wrong (e.g. 模版) are matched by other steps and files, so never "correct" them.
 Do NOT output the entire flowgram — output only the diff.
 """
 
@@ -1611,7 +1621,18 @@ class CodeAgent:
                             parsed_data = data
                     except json.JSONDecodeError:
                         pass
-            
+
+            # An edit reply is a bare {"action": ..., "diff": ...} object
+            if not parsed_data:
+                start, end = response.find('{'), response.rfind('}')
+                if 0 <= start < end:
+                    try:
+                        data = json.loads(response[start:end + 1])
+                        if isinstance(data, dict) and "diff" in data:
+                            parsed_data = data
+                    except json.JSONDecodeError:
+                        pass
+
         except Exception as e:
             logger.debug(f"[CodeAgent] Direct JSON parse failed: {e}")
         
@@ -1663,21 +1684,13 @@ class CodeAgent:
             validator = get_validator_agent()
             validator.set_llm(self.llm)
             
-            # Run async validation synchronously
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    import concurrent.futures
-                    with concurrent.futures.ThreadPoolExecutor() as executor:
-                        future = executor.submit(
-                            asyncio.run,
-                            validator.validate_and_fix(response, complete=complete)
-                        )
-                        result = future.result()
-                else:
-                    result = loop.run_until_complete(validator.validate_and_fix(response, complete=complete))
-            except RuntimeError:
-                result = asyncio.run(validator.validate_and_fix(response, complete=complete))
+            # Run async validation on its own loop in a worker thread: this is called from inside
+            # the app's running loop, where run_until_complete fails ("already running").
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                result = executor.submit(
+                    asyncio.run, validator.validate_and_fix(response, complete=complete)
+                ).result()
             
             if result.action == ValidatorAction.VALID or result.action == ValidatorAction.FIXED:
                 logger.info(f"[CodeAgent] ValidatorAgent: {result.message}")
@@ -1866,10 +1879,10 @@ Continue the JSON output (do not include any text before the continuation):"""
                 fix_for(node.blocks, internal_edges)
                 node.internal_edges = internal_edges
     
-    def _fix_node_naming(self, flowgram: Flowgram) -> None:
+    def _fix_node_naming(self, flowgram: Flowgram, keep_ids: Optional[set] = None) -> None:
         """
         Auto-fix node IDs to follow naming convention (type prefix).
-        Updates node IDs and all edge references.
+        Updates node IDs and all edge references. Ids in *keep_ids* are never renamed.
         """
         if not flowgram or not flowgram.nodes:
             return
@@ -1890,7 +1903,7 @@ Continue the JSON output (do not include any text before the continuation):"""
         # Build mapping of old ID -> new ID
         id_mapping = {}
         for node in flowgram.nodes:
-            if node.type in type_to_prefix:
+            if node.type in type_to_prefix and node.id not in (keep_ids or ()):
                 expected_prefix = type_to_prefix[node.type]
                 if not node.id.startswith(expected_prefix):
                     # Generate new ID with correct prefix
@@ -2166,24 +2179,34 @@ Continue the JSON output (do not include any text before the continuation):"""
                     "items": instr,
                 })
 
+                # A task that spells out its own JSON (e.g. "## 输出 {"new_orders": [...]}") is read
+                # by code nodes at those top-level keys; the generic envelope below made the agent
+                # nest them under "result" instead (hosonshop scan, 2026-12-12), and the code found nothing.
+                own_schema = bool(re.search(r'\{\s*"[^"]+"\s*:', normalized_user))
+                rules = [
+                    "Return ONLY valid JSON. No markdown, no backticks, no additional text.",
+                    "Always follow the output schema exactly.",
+                    "If you cannot complete the task, return a JSON object with success=false and include a clear error message.",
+                    "The JSON must be parseable by standard JSON parsers.",
+                ]
+                if own_schema:
+                    rules.append("Output JSON schema: exactly the object the task defines, with its field "
+                                 "names at the top level (do not wrap it in another object).")
+                else:
+                    rules.append("Output JSON schema: {\"success\": true|false, \"summary\": \"string\", \"result\": { }, \"errors\": [ {\"message\": \"string\", \"details\": { } } ] }")
                 prompt_doc["sections"].append({
                     "id": f"rules-{uuid.uuid4().hex[:8]}",
                     "type": "rules",
-                    "items": [
-                        "Return ONLY valid JSON. No markdown, no backticks, no additional text.",
-                        "Always follow the output schema exactly.",
-                        "If you cannot complete the task, return a JSON object with success=false and include a clear error message.",
-                        "The JSON must be parseable by standard JSON parsers.",
-                        "Output JSON schema: {\"success\": true|false, \"summary\": \"string\", \"result\": { }, \"errors\": [ {\"message\": \"string\", \"details\": { } } ] }",
-                    ],
+                    "items": rules,
                 })
-                prompt_doc["sections"].append({
-                    "id": f"examples-{uuid.uuid4().hex[:8]}",
-                    "type": "examples",
-                    "items": [
-                        "Example JSON output: {\n  \"success\": true,\n  \"summary\": \"Logged in and retrieved 3 open returns\",\n  \"result\": {\n    \"returns\": [\n      {\"order_id\": \"123-456\", \"status\": \"open\"}\n    ]\n  },\n  \"errors\": []\n}",
-                    ],
-                })
+                if not own_schema:
+                    prompt_doc["sections"].append({
+                        "id": f"examples-{uuid.uuid4().hex[:8]}",
+                        "type": "examples",
+                        "items": [
+                            "Example JSON output: {\n  \"success\": true,\n  \"summary\": \"Logged in and retrieved 3 open returns\",\n  \"result\": {\n    \"returns\": [\n      {\"order_id\": \"123-456\", \"status\": \"open\"}\n    ]\n  },\n  \"errors\": []\n}",
+                        ],
+                    })
             else:
                 instr = [
                     "Follow the task goal precisely.",
@@ -2501,6 +2524,40 @@ Continue the JSON output (do not include any text before the continuation):"""
         edges: List[Dict] = fg.get("edges", [])
         changed = False
 
+        # A skill loaded from disk keeps its settings as config.inputsValues; the patch may
+        # use that form, data.inputsValues or flat keys. All become flat config keys first,
+        # or _parse_node sees no settings and puts defaults over them (hosonshop 2026-12-13).
+        def _flatten(node: Dict) -> None:
+            if not isinstance(node, dict):
+                return
+            config = node.setdefault("config", {})
+            for holder in (config, node.get("data") or {}):
+                iv = holder.pop("inputsValues", None) if isinstance(holder, dict) else None
+                for key, val in (iv or {}).items() if isinstance(iv, dict) else ():
+                    # A code step's script and title are its own fields; copies of them in
+                    # inputsValues (left by earlier saves) are dropped, never put over them.
+                    if key in ("script", "title"):
+                        continue
+                    config[key] = val.get("content") if isinstance(val, dict) and "content" in val else val
+            # Other data.* fields (a patch's {"data": {"script": ...}}) go to config too: left
+            # in data, _parse_node keeps config's old value and the edit is silently lost.
+            data = node.get("data")
+            if isinstance(data, dict):
+                for key in [k for k in data if k not in ("blocks", "edges", "internal_edges")]:
+                    config[key] = data.pop(key)
+            # A code step keeps its code twice (script and the "code" mirror). New code sent
+            # in either field sets both; next to an existing script, "code" was ignored.
+            code, script = config.get("code"), config.get("script")
+            if isinstance(code, str) and code.strip():
+                config["script"] = {"language": config.get("language") or "python", "content": code}
+            elif isinstance(script, dict) and isinstance(script.get("content"), str):
+                config["code"] = script["content"]
+            for block in node.get("blocks") or []:
+                _flatten(block)
+
+        for n in nodes:
+            _flatten(n)
+
         # --- removed nodes ---
         removed_ids = set(diff.get("removed_nodes") or [])
         if removed_ids:
@@ -2525,13 +2582,22 @@ Continue the JSON output (do not include any text before the continuation):"""
         mods = diff.get("modified_nodes") or {}
         if isinstance(mods, list):
             mods = {m["id"]: m for m in mods if isinstance(m, dict) and "id" in m}
-        node_map = {n["id"]: n for n in nodes}
+        # Steps inside loops/groups are patched by their own id too.
+        node_map = {}
+        stack = list(nodes)
+        while stack:
+            n = stack.pop()
+            if isinstance(n, dict) and n.get("id"):
+                node_map.setdefault(n["id"], n)
+                stack.extend(n.get("blocks") or [])
         for nid, patch in mods.items():
             if not isinstance(patch, dict):
                 continue
             target = node_map.get(nid)
             if target is None:
                 continue
+            _flatten(patch)
+            self._carry_prompt_edits(target, patch, node_map)
             self._deep_merge(target, patch)
             changed = True
 
@@ -2580,21 +2646,76 @@ Continue the JSON output (do not include any text before the continuation):"""
             )
             self._ensure_start_end_nodes(result)
             self._fix_missing_incoming_edges(result)
-            self._fix_node_naming(result)
+            # Existing steps keep their ids: code steps read results by step id
+            # (etsy_after_sales 2026-12-16: etsy_buy_labels was renamed and finish_labels lost it).
+            self._fix_node_naming(result, keep_ids={n.id for n in original.nodes})
             logger.info(f"[CodeAgent] Applied edit diff: {len(result.nodes)} nodes, {len(result.edges)} edges")
             return result
         except Exception as exc:
             logger.error(f"[CodeAgent] Failed to apply edit diff: {exc}")
             return None
 
+    def _carry_prompt_edits(self, target: Dict, patch: Dict, node_map: Dict[str, Dict]) -> None:
+        """A step with a saved prompt (promptSelection) runs that prompt and ignores its inline
+        systemPrompt/prompt, so an edit to those texts did nothing (hosonshop login, 2026-12-13).
+        The edited text goes into a copy of the saved prompt (instructions = systemPrompt,
+        goals = prompt) and the patch points the step at the copy; the original is kept."""
+        for block in patch.get("blocks") or []:
+            if isinstance(block, dict) and block.get("id") in node_map:
+                self._carry_prompt_edits(node_map[block["id"]], block, node_map)
+        new_cfg = patch.get("config") or {}
+        texts = {"instructions": new_cfg.get("systemPrompt"), "goals": new_cfg.get("prompt")}
+        texts = {k: v for k, v in texts.items() if isinstance(v, str) and v.strip()}
+        sel = new_cfg.get("promptSelection") or (target.get("config") or {}).get("promptSelection")
+        if not texts or sel in (None, "", "inline", "in-line"):
+            return
+        prompts_dir = _get_my_prompts_dir()
+        doc = None
+        for path in prompts_dir.glob("*.json"):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get("id") == sel:
+                doc = data
+                break
+        if doc is None:
+            logger.warning(f"[CodeAgent] Saved prompt {sel} not found locally; the edited prompt text "
+                           f"for {target.get('id')} is inline only and will not run")
+            return
+        doc = json.loads(json.dumps(doc))
+        doc["id"] = f"pr-{uuid.uuid4().hex[:6]}"
+        doc["lastModified"] = datetime.utcnow().isoformat()
+        sections = doc.setdefault("sections", [])
+        for kind, text in texts.items():
+            section = next((s for s in sections if isinstance(s, dict) and s.get("type") == kind), None)
+            if section is None:
+                section = {"id": f"{kind}-{uuid.uuid4().hex[:8]}", "type": kind}
+                sections.insert(0 if kind == "instructions" else len(sections), section)
+            section["items"] = [text]
+        title = doc.get("title") or f"{target.get('id')}_prompt"
+        (prompts_dir / f"{title}_{doc['id']}.json").write_text(
+            json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        patch.setdefault("config", {})["promptSelection"] = doc["id"]
+        logger.info(f"[CodeAgent] Edited prompt of {target.get('id')} saved as {doc['id']} (copy of {sel})")
+
     @staticmethod
     def _deep_merge(base: Dict, patch: Dict) -> None:
         """Recursively merge *patch* into *base* in-place.  Dict values are
-        recursed; everything else (including lists) is replaced."""
+        recursed; a loop's "blocks" are merged by id (a patch naming one inner step
+        once replaced all of them with that partial step, hosonshop 2026-12-13);
+        everything else (including other lists) is replaced."""
         for key, val in patch.items():
             if key == "id":
                 continue  # never overwrite node id
-            if isinstance(val, dict) and isinstance(base.get(key), dict):
+            if key == "blocks" and isinstance(val, list) and isinstance(base.get(key), list):
+                by_id = {b.get("id"): b for b in base[key] if isinstance(b, dict)}
+                for item in val:
+                    if isinstance(item, dict) and item.get("id") in by_id:
+                        CodeAgent._deep_merge(by_id[item["id"]], item)
+                    elif isinstance(item, dict):
+                        base[key].append(item)
+            elif isinstance(val, dict) and isinstance(base.get(key), dict):
                 CodeAgent._deep_merge(base[key], val)
             else:
                 base[key] = val
@@ -2926,10 +3047,11 @@ Continue the JSON output (do not include any text before the continuation):"""
             if node.type in type_to_prefix:
                 expected_prefix = type_to_prefix[node.type]
                 if not node.id.startswith(expected_prefix):
-                    errors.append(ValidationError(
+                    # A convention only: an existing step keeps its id (see _apply_edit_diff).
+                    warnings.append(ValidationError(
                         node_id=node.id,
                         message=f"Node '{node.id}' has type '{node.type}' but ID doesn't start with '{expected_prefix}'. Rename to '{expected_prefix}{node.id}' or similar.",
-                        severity="error"
+                        severity="warning"
                     ))
         
         # Check edges reference valid nodes
@@ -3764,7 +3886,15 @@ Return the FULL corrected JSON — every node, every edge, every config field.
             
             # Invoke LLM
             await self._emit_progress(on_event, "Applying edit — please wait…")
-            response = await self._invoke_llm_async(prompt, action="edit")
+            try:
+                response = await self._invoke_llm_async(prompt, action="edit")
+            except Exception as fast_err:
+                if original_llm is None:
+                    raise
+                # The fast model calls OpenAI directly; its key may be refused while the default model works.
+                logger.warning(f"[CodeAgent] Fast model failed ({fast_err}), using the default model")
+                self._llm = original_llm
+                response = await self._invoke_llm_async(prompt, action="edit")
 
             # Try diff-based response first (much faster output)
             data = self._parse_flowgram_from_response(response)
@@ -3808,9 +3938,16 @@ Return the FULL corrected JSON — every node, every edge, every config field.
                     # Handle both sync and async callbacks
                     if asyncio.iscoroutine(result):
                         await result
-            
+            elif '"diff"' in response:
+                # An edit was attempted but could not be read: say so instead of passing the raw reply off as done.
+                logger.error("[CodeAgent] Edit reply could not be read; nothing was changed")
+                return CodeAgentOutput(
+                    action=CodeAgentAction.REJECT,
+                    message="The edit was not applied: the model's reply could not be read. Nothing was changed."
+                )
+
             return output
-            
+
         except Exception as e:
             logger.error(f"[CodeAgent] Edit failed: {e}")
             return CodeAgentOutput(
