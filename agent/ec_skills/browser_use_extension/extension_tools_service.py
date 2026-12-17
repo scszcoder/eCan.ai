@@ -15,7 +15,21 @@ from utils.logger_helper import logger_helper as logger
 from browser_use.agent.views import ActionResult
 from browser_use import BrowserSession, Controller
 from browser_use.filesystem.file_system import FileSystem
-from browser_use.tools.views import UploadFileAction
+from browser_use.tools.views import UploadFileAction as _BuUploadFileAction
+from pydantic import model_validator
+
+
+class UploadFileAction(_BuUploadFileAction):
+    """upload_file(index, path). Models often name the path "file_path"; every such call
+    failed validation until browser-use stopped the step (hosonshop previews, 2026-12-13)."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_file_path(cls, data):
+        if isinstance(data, dict) and "path" not in data and "file_path" in data:
+            data = {**data, "path": data["file_path"]}
+            data.pop("file_path")
+        return data
 from agent.mcp.server.code_utils.code_tools import run_code, run_shell_script
 from agent.ec_skills.live_chat_dispatch import live_chat_env
 from agent.ec_skills.browser_use_extension.extension_tools_views import (
@@ -2862,28 +2876,52 @@ async def upload_file(params: UploadFileAction, browser_session: BrowserSession,
 
 @custom_controller.action(
     "Save a PNG picture of the element at index (e.g. a design / preview area) to a local .png path. "
-    "Use it to keep what the page shows, such as a product mock-up, as a file.",
+    "Use it to keep what the page shows, such as a product mock-up, as a file. For an element without "
+    "an index (e.g. a canvas area) give its CSS selector instead.",
     param_model=SaveElementScreenshotAction,
 )
 async def save_element_screenshot(params: SaveElementScreenshotAction, browser_session: BrowserSession) -> ActionResult:
     path = params.path
     if not path.lower().endswith(".png") or not os.path.isdir(os.path.dirname(os.path.abspath(path))):
         return ActionResult(error=f"save_element_screenshot: {path} must be a .png in an existing folder")
-    node = await browser_session.get_element_by_index(params.index)
-    if node is None:
-        return ActionResult(error=f"save_element_screenshot: no element {params.index}; read the page again")
+    # Fixed or sticky bars (a site header) that overlap the element are hidden for the
+    # picture and shown again afterwards; otherwise they are drawn over it.
+    box_js = "{ this.scrollIntoView({block: 'center'}); const b = this.getBoundingClientRect(); " \
+             "for (const e of document.querySelectorAll('body *')) { " \
+             "if (e === this || e.contains(this) || this.contains(e)) continue; " \
+             "const p = getComputedStyle(e).position; if (p !== 'fixed' && p !== 'sticky') continue; " \
+             "const r = e.getBoundingClientRect(); " \
+             "if (r.right <= b.left || r.left >= b.right || r.bottom <= b.top || r.top >= b.bottom) continue; " \
+             "e.dataset.ecanShotHidden = e.style.visibility || ' '; e.style.visibility = 'hidden'; } " \
+             "return {x: b.left + scrollX, y: b.top + scrollY, w: b.width, h: b.height}; }"
+    unhide_js = "for (const e of document.querySelectorAll('[data-ecan-shot-hidden]')) { " \
+                "e.style.visibility = e.dataset.ecanShotHidden.trim(); delete e.dataset.ecanShotHidden; }"
+    send = sid = None
+    what = f"element {params.index}" if params.index is not None else params.selector
     try:
-        cdp = await browser_session.cdp_client_for_node(node)
-        send, sid = cdp.cdp_client.send, cdp.session_id
-        oid = (await send.DOM.resolveNode(params={"backendNodeId": node.backend_node_id}, session_id=sid))["object"]["objectId"]
-        r = await send.Runtime.callFunctionOn(params={
-            "objectId": oid, "returnByValue": True,
-            "functionDeclaration": "function () { this.scrollIntoView({block: 'center'}); const b = this.getBoundingClientRect(); "
-                                   "return {x: b.left + scrollX, y: b.top + scrollY, w: b.width, h: b.height}; }"},
-            session_id=sid)
+        if params.index is not None:
+            node = await browser_session.get_element_by_index(params.index)
+            if node is None:
+                return ActionResult(error=f"save_element_screenshot: no element {params.index}; read the page again")
+            cdp = await browser_session.cdp_client_for_node(node)
+            send, sid = cdp.cdp_client.send, cdp.session_id
+            oid = (await send.DOM.resolveNode(params={"backendNodeId": node.backend_node_id}, session_id=sid))["object"]["objectId"]
+            r = await send.Runtime.callFunctionOn(params={
+                "objectId": oid, "returnByValue": True, "functionDeclaration": "function () " + box_js},
+                session_id=sid)
+        else:
+            cdp = await browser_session.get_or_create_cdp_session()
+            send, sid = cdp.cdp_client.send, cdp.session_id
+            r = await send.Runtime.evaluate(params={
+                "returnByValue": True,
+                "expression": f"(function () {{ const el = document.querySelector({json.dumps(params.selector)}); "
+                              f"return el ? (function () {box_js}).call(el) : null; }})()"},
+                session_id=sid)
+            if not (r.get("result") or {}).get("value"):
+                return ActionResult(error=f"save_element_screenshot: no element matches {params.selector}")
         b = (r.get("result") or {}).get("value") or {}
         if not b.get("w") or not b.get("h"):
-            return ActionResult(error=f"save_element_screenshot: element {params.index} has no size on the page")
+            return ActionResult(error=f"save_element_screenshot: {what} has no size on the page")
         shot = await send.Page.captureScreenshot(params={
             "format": "png", "captureBeyondViewport": True,
             "clip": {"x": b["x"], "y": b["y"], "width": b["w"], "height": b["h"], "scale": 1}}, session_id=sid)
@@ -2892,7 +2930,13 @@ async def save_element_screenshot(params: SaveElementScreenshotAction, browser_s
             fh.write(base64.b64decode(shot["data"]))
     except Exception as e:
         return ActionResult(error=f"save_element_screenshot: {type(e).__name__}: {e}")
-    msg = f"Saved a {int(b['w'])}x{int(b['h'])} picture of element {params.index} to {path}"
+    finally:
+        if send is not None:
+            try:
+                await send.Runtime.evaluate(params={"expression": unhide_js}, session_id=sid)
+            except Exception as e:
+                logger.warning(f"[save_element_screenshot] could not show hidden bars again: {e}")
+    msg = f"Saved a {int(b['w'])}x{int(b['h'])} picture of {what} to {path}"
     logger.info(f"[save_element_screenshot] {msg}")
     return ActionResult(extracted_content=msg, include_in_memory=True, long_term_memory=msg)
 

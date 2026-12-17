@@ -468,6 +468,12 @@ def main(state, *, runtime, store):
         }
         # inject check condition node
         loop_expr = str((lnode.get('data') or {}).get('loopWhileExpr') or '').strip()
+        # A loopFor loop runs its body loopCountExpr times (a number or an expression
+        # over state/attributes): without this it fell back to the flag below, which
+        # nothing sets, and the body never ran (order_hosonshop_v4_6, 2026-12-13).
+        _count_expr = str((lnode.get('data') or {}).get('loopCountExpr') or '').strip()
+        if not loop_expr and (lnode.get('data') or {}).get('loopMode') == 'loopFor' and _count_expr:
+            loop_expr = f"int(attributes['loop_iterations'][{str(lid)!r}]) < int({_count_expr})"
         check_id = f"check_{lid}_condition"
         conditions_payload = []
         if loop_expr:

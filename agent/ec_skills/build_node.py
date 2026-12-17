@@ -11224,6 +11224,30 @@ def _parse_required_vars_marker(task_text_raw: str) -> list[str]:
         return []
 
 
+def _answer_as_dict(final):
+    """A browser agent's text answer as the JSON object it holds, else None.
+
+    Code nodes read the keys their step's prompt asked for. Two things hid them
+    (hosonshop scan, 2026-12-12: 6 orders found, 0 recorded): a literal newline
+    inside a string made json.loads reject the whole answer, and the agent had
+    nested the keys under the generic {"success", "summary", "result"} envelope.
+    So parse leniently, and lift an envelope's "result" keys to the top while
+    keeping the envelope's own keys for readers that expect them."""
+    if not isinstance(final, str) or "{" not in final:
+        return None
+    start, end = final.find("{"), final.rfind("}")
+    try:
+        obj = json.loads(final[start:end + 1], strict=False)
+    except ValueError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    inner = obj.get("result")
+    if isinstance(inner, dict) and ("summary" in obj or "success" in obj):
+        obj = {**obj, **{k: v for k, v in inner.items() if k not in obj}}
+    return obj
+
+
 def _resolve_local_dir_from_prompt_var(task_text_raw: str, context: dict) -> tuple[str, str]:
     """Resolve the `[LOCAL_DIR_VAR:name]` marker against the format context.
 
@@ -12344,6 +12368,9 @@ def build_browser_automation_node(config_metadata: dict, node_name: str, skill_n
             "systemPrompt": final_system_prompt,
             **info,
         }
+        _parsed_final = _answer_as_dict(tr[node_name].get("final"))
+        if _parsed_final is not None:
+            tr[node_name]["final"] = _parsed_final
         
         # DEBUG: Log what was actually written
         _written_keys = list(tr[node_name].keys()) if isinstance(tr.get(node_name), dict) else []
