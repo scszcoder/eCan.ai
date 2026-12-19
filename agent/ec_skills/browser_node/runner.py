@@ -6693,6 +6693,9 @@ class BrowserRunSession:
         # A field filled by a script (a select's read-only input) shows its current value.
         from agent.ec_skills.browser_use_extension.field_value_patch import install as _install_field_values
         _install_field_values()
+        # A checkbox the page draws itself (its real input at opacity 0) stays in the DOM the model sees.
+        from agent.ec_skills.browser_use_extension.hidden_toggle_patch import install as _install_hidden_toggles
+        _install_hidden_toggles()
         # A page script that loops is stopped after 30 s instead of freezing the tab.
         from agent.ec_skills.browser_use_extension.eval_timeout_patch import install as _install_eval_timeout
         _install_eval_timeout()
