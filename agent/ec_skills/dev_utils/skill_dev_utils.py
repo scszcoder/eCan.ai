@@ -217,14 +217,15 @@ def run_dev_skill(mainwin, skill):
 
     if tester_agent:
         logger.debug("tester_agent found >>>>>>>>")
+        # A chat-driven skill reads its request from the chat text; "devInput" stands in for it.
+        dev_input = str(skill.get("devInput") or "") if isinstance(skill, dict) else ""
         init_state = NodeState(
             messages=[],
-            input="",
+            input=dev_input,
             attachments=[],
             prompts=[],
             history=[],
-            attributes={
-            },
+            attributes={"current_invocation_input": dev_input} if dev_input else {},
             result={"llm_result": {"all_done": False, "work_done": False}},
             tool_input={},
             tool_result={},

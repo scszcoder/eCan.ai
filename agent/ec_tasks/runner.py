@@ -7700,6 +7700,12 @@ class TaskRunner(Generic[Context]):
         is_twin_agent = "Twin" in self.agent.card.name
         
         while not self._stop_event.is_set():
+            # A finished dev run ends the loop here: the idle passes while it ran `continue`
+            # past the exit check below, and the completed run's task state is cleared, so
+            # the next pass kicked the skill off a second time (2026-12-17).
+            if "dev" in triggers and dev_single_run and getattr(self, "_dev_exit_requested", False):
+                break
+
             # Check task cancellation
             if current_task and current_task.is_cancelled():
                 logger.info(f"[WORKER] Task {current_task.name} cancelled")
