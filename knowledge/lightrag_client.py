@@ -670,29 +670,35 @@ class LightragClient:
                 scoped to the targeted workspace; omit for the server default.
         
         Returns:
-            Dict with documents grouped by status (PENDING, PROCESSING, PROCESSED, FAILED)
+            Dict with documents grouped by status, as ``{"statuses": {...}}``
         """
-        try:
-            r = self.session.get(
-                f"{self.base_url}/documents",
-                headers=_ws_headers(workspace),
-                timeout=10,
+        resp = self._get_all_documents(workspace)
+        if resp.get("status") != "success":
+            return resp
+        statuses: Dict[str, List[Dict[str, Any]]] = {}
+        for doc in resp["data"]:
+            statuses.setdefault(doc.get("status"), []).append(doc)
+        return {"status": "success", "data": {"statuses": statuses}}
+
+    def _get_all_documents(self, workspace: Optional[str] = None) -> Dict[str, Any]:
+        """Every document in the workspace. LightRAG 1.5.7 removed the unpaged
+        ``GET /documents`` and caps a page at 200."""
+        documents: List[Dict[str, Any]] = []
+        page = 1
+        while True:
+            # Sorted by id: updated_at moves during ingestion, which would shift
+            # documents between pages.
+            resp = self.get_documents_paginated(
+                {"page": page, "page_size": 200, "sort_field": "id", "sort_direction": "asc"},
+                workspace=workspace,
             )
-            
-            if r.status_code >= 400:
-                logger.error(f"List documents failed with status {r.status_code}: {r.text}")
-            
-            r.raise_for_status()
-            result = r.json()
-            return {"status": "success", "data": result}
-        except requests.exceptions.HTTPError as e:
-            error_msg = f"HTTP Error {e.response.status_code}: {e.response.text}" if e.response else str(e)
-            logger.error(f"LightragClient.list_documents HTTP error: {error_msg}")
-            return {"status": "error", "message": error_msg}
-        except Exception as e:
-            err = get_traceback(e, "LightragClient.list_documents")
-            logger.error(err)
-            return {"status": "error", "message": str(e)}
+            if resp.get("status") != "success":
+                return resp
+            data = resp.get("data") or {}
+            documents.extend(data.get("documents") or [])
+            if not (data.get("pagination") or {}).get("has_next"):
+                return {"status": "success", "data": documents}
+            page += 1
     
     def delete_document(self, doc_id: str, workspace: Optional[str] = None) -> Dict[str, Any]:
         """Delete a document from the knowledge base by ID.
@@ -1489,9 +1495,8 @@ class LightragClient:
            paginated endpoint.
         2. Find every doc whose stored ``file_path`` matches the new
            file's basename (case-insensitive on Windows-friendly paths).
-        3. Delete each match (LightRAG's delete is async; we don't
-           block on completion — the new ingest creates a fresh doc id
-           with a new content hash, so there's no conflict).
+        3. Delete each match and wait for LightRAG to finish: it deletes
+           in the background and refuses uploads (409) until it is done.
         4. Re-ingest the file via the regular upload endpoint.
 
         Args:
@@ -1520,19 +1525,8 @@ class LightragClient:
             target_name = os.path.basename(file_path)
             target_norm = target_name.lower()
 
-            # 1. Look up existing docs. Use a generous page size; if the
-            #    workspace has more than this many docs we'll only see
-            #    the first page, but that's the same behavior as the GUI
-            #    grid the user is looking at, so it stays consistent.
-            list_resp = self.get_documents_paginated(
-                {
-                    "page": 1,
-                    "page_size": 1000,
-                    "sort_field": "updated_at",
-                    "sort_direction": "desc",
-                },
-                workspace=workspace,
-            )
+            # 1. Look up existing docs.
+            list_resp = self._get_all_documents(workspace)
             if list_resp.get("status") != "success":
                 return {
                     "status": "error",
@@ -1541,7 +1535,7 @@ class LightragClient:
                         f"{list_resp.get('message')}"
                     ),
                 }
-            documents = (list_resp.get("data") or {}).get("documents") or []
+            documents = list_resp["data"]
 
             # 2. Find matches.
             matches: List[Dict[str, Any]] = []
@@ -1570,13 +1564,26 @@ class LightragClient:
                 doc_id = doc.get("id")
                 if not doc_id:
                     continue
+                if not self._wait_pipeline_idle(workspace):
+                    delete_errors.append({"id": doc_id, "message": "LightRAG is busy"})
+                    break
                 del_resp = self.delete_document(doc_id, workspace=workspace)
-                if del_resp.get("status") == "success":
+                # A refused delete is also HTTP 200, with status "busy" / "not_allowed".
+                started = del_resp.get("data") or {}
+                if del_resp.get("status") == "success" and started.get("status") == "deletion_started":
                     deleted_ids.append(doc_id)
                 else:
                     delete_errors.append(
-                        {"id": doc_id, "message": del_resp.get("message")}
+                        {"id": doc_id, "message": del_resp.get("message") or started.get("message")}
                     )
+            if matches and not deleted_ids:
+                return {
+                    "status": "error",
+                    "message": f"Could not delete the old copy, nothing was changed: {delete_errors}",
+                    "data": {"deleted_ids": [], "deleted_count": 0, "delete_errors": delete_errors},
+                }
+            if deleted_ids:
+                self._wait_pipeline_idle(workspace)
 
             # 4. Re-ingest the new version.
             ingest_resp = self.ingest_files([file_path], workspace=workspace)
@@ -1609,6 +1616,17 @@ class LightragClient:
             err = get_traceback(e, "LightragClient.replace_document")
             logger.error(err)
             return {"status": "error", "message": str(e)}
+
+    def _wait_pipeline_idle(self, workspace: Optional[str] = None, timeout: float = 300.0) -> bool:
+        """Wait until LightRAG is neither indexing nor deleting; False on timeout."""
+        deadline = time.monotonic() + timeout
+        while True:
+            resp = self.get_pipeline_status(workspace)
+            if resp.get("status") == "success" and not resp["data"].get("busy"):
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(1)
 
     def get_document_download_url(self, file_path: str) -> str:
         """Get the download URL for a document.

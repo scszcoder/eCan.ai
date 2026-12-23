@@ -43,11 +43,11 @@ def test_lightrag_14_uses_legacy_eCan_dispatch() -> None:
 
 def test_support_status_classifies_versions() -> None:
     """support_status must label every input the launcher might see."""
-    assert support_status("1.5.6") == ("supported", Version("1.5.6"))
+    assert support_status("1.5.7") == ("supported", Version("1.5.7"))
     assert support_status("1.5.0") == ("supported", Version("1.5.0"))
     assert support_status("1.4.16") == ("below_minimum", Version("1.4.16"))
     assert support_status("1.4.10") == ("below_minimum", Version("1.4.10"))
-    assert support_status("1.5.7") == ("above_tested", Version("1.5.7"))
+    assert support_status("1.5.8") == ("above_tested", Version("1.5.8"))
 
 
 def test_support_status_accepts_version_object() -> None:
@@ -66,14 +66,14 @@ def test_support_status_reports_missing_package() -> None:
 
 
 def test_support_status_boundary_versions() -> None:
-    """The 1.5.0 floor and 1.5.6 ceiling are both inclusive; outside is
+    """The 1.5.0 floor and 1.5.7 ceiling are both inclusive; outside is
     classified as ``below_minimum`` / ``above_tested`` respectively.
     """
     assert support_status("1.5.0")[0] == "supported"
-    assert support_status("1.5.6")[0] == "supported"
+    assert support_status("1.5.7")[0] == "supported"
     assert support_status("1.4.16")[0] == "below_minimum"
     assert support_status("1.4.99.999")[0] == "below_minimum"
-    assert support_status("1.5.6.0.1")[0] == "above_tested"
+    assert support_status("1.5.7.0.1")[0] == "above_tested"
 
 
 def test_supported_min_version_matches_documented_floor() -> None:
@@ -85,8 +85,8 @@ def test_supported_min_version_matches_documented_floor() -> None:
     assert SUPPORTED_MIN_VERSION == Version("1.5.0")
 
 
-def test_supported_max_version_pins_1_5_6() -> None:
-    assert SUPPORTED_MAX_VERSION == Version("1.5.6")
+def test_supported_max_version_pins_1_5_7() -> None:
+    assert SUPPORTED_MAX_VERSION == Version("1.5.7")
 
 
 def test_use_upstream_pipeline_installer_returns_false_when_missing() -> None:
@@ -239,7 +239,7 @@ def test_launcher_warns_when_below_minimum(caplog) -> None:
 def test_launcher_warns_when_above_tested(caplog) -> None:
     """Newer-than-tested versions must surface a WARNING (per CLAUDE.md §6).
 
-    The launcher must keep starting so 1.5.7+ users aren't blocked, but the
+    The launcher must keep starting so 1.5.8+ users aren't blocked, but the
     operator has to know the version is unvalidated.
     """
     from knowledge import lightrag_launcher as launcher
@@ -259,7 +259,7 @@ def test_launcher_warns_when_above_tested(caplog) -> None:
     launcher_logger.setLevel(logging.WARNING)
     launcher_logger.addHandler(caplog.handler)
     try:
-        with patch.object(launcher, "installed_lightrag_version", return_value=Version("1.5.7")):
+        with patch.object(launcher, "installed_lightrag_version", return_value=Version("1.5.8")):
             with patch.multiple(launcher, **{name: DEFAULT for name in live}):
                 launcher.apply_all_patches()
     finally:

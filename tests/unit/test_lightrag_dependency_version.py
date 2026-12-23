@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-LIGHTRAG_VERSION = "1.5.6"
+LIGHTRAG_VERSION = "1.5.7"
 REQUIREMENTS_FILES = (
     PROJECT_ROOT / "requirements-base.txt",
     PROJECT_ROOT / "requirements-web.txt",

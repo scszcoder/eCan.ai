@@ -1,7 +1,7 @@
 """
 LightRAG Launcher with eCan Customizations
 
-For LightRAG ≥ 1.5.0 (tested against 1.5.6). The launcher monkey-patches a
+For LightRAG ≥ 1.5.0 (tested against 1.5.7). The launcher monkey-patches a
 small set of surfaces where LightRAG has a gap eCan needs filled:
 
 1. Rerank binding conversion — non-native providers (ryoais, ollama) are
@@ -847,15 +847,15 @@ def apply_all_patches():
             f"[Launcher] LightRAG {resolved_version} is below the supported "
             f"minimum ({SUPPORTED_MIN_VERSION}); the legacy 1.4-only monkey "
             f"patches this launcher used to ship have been removed. Schedule "
-            f"an upgrade to ≥ 1.4.16 (tested: 1.5.6)."
+            f"an upgrade to ≥ 1.4.16 (tested: 1.5.7)."
         )
     elif status == "above_tested":
-        # Above 1.5.6 hasn't been validated by eCan. Log WARNING so we don't
+        # Above 1.5.7 hasn't been validated by eCan. Log WARNING so we don't
         # hide a real bug, but do not refuse to start — upstream owns
         # routing / cancellation / scheduling / capability discovery.
         logger.warning(
             f"[Launcher] LightRAG {resolved_version} is newer than the eCan "
-            f"tested maximum (1.5.6). Behaviour regressions are possible. "
+            f"tested maximum (1.5.7). Behaviour regressions are possible. "
             f"Validate before shipping."
         )
     logger.info(

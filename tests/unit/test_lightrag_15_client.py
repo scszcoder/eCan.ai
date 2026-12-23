@@ -514,3 +514,84 @@ def test_query_stream_empty_response_still_yields_metrics(stub_confidence) -> No
     assert metrics["metrics"]["progress_phase"] is None
     # No lines means no first token either.
     assert metrics["metrics"]["time_to_first_token_ms"] is None
+
+
+# ---------------------------------------------------------------------------
+# Listing every document (GET /documents is gone since 1.5.7; pages hold <= 200)
+# ---------------------------------------------------------------------------
+
+
+def _paged_client(*pages) -> LightragClient:
+    client = _client(_ok_response({}))
+    client.session.post.side_effect = [
+        _ok_response({"documents": docs, "pagination": {"has_next": i < len(pages) - 1}})
+        for i, docs in enumerate(pages)
+    ]
+    return client
+
+
+def test_list_documents_reads_every_page_and_groups_by_status() -> None:
+    client = _paged_client(
+        [{"id": "a", "status": "processed"}, {"id": "b", "status": "failed"}],
+        [{"id": "c", "status": "processed"}],
+    )
+
+    result = client.list_documents(workspace="ws")
+
+    assert result["status"] == "success"
+    grouped = {s: [d["id"] for d in docs] for s, docs in result["data"]["statuses"].items()}
+    assert grouped == {"processed": ["a", "c"], "failed": ["b"]}
+    client.session.get.assert_not_called()
+    sent = [call.kwargs["json"] for call in client.session.post.call_args_list]
+    assert [body["page"] for body in sent] == [1, 2]
+    assert all(body["page_size"] <= 200 for body in sent)
+
+
+def test_replace_document_finds_a_match_beyond_the_first_page(tmp_path) -> None:
+    path = tmp_path / "guide.md"
+    path.write_text("x", encoding="utf-8")
+    client = _paged_client([{"id": "a", "file_path": "other.md"}], [{"id": "b", "file_path": "guide.md"}])
+    client.get_pipeline_status = Mock(return_value={"status": "success", "data": {"busy": False}})
+    client.delete_document = Mock(return_value={"status": "success", "data": {"status": "deletion_started"}})
+    client.ingest_files = Mock(return_value={"status": "success", "data": {}})
+
+    result = client.replace_document(str(path))
+
+    assert result["status"] == "success"
+    assert result["data"]["deleted_ids"] == ["b"]
+
+
+def test_replace_document_uploads_only_after_the_delete_has_finished(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "guide.md"
+    path.write_text("x", encoding="utf-8")
+    client = _paged_client([{"id": "b", "file_path": "guide.md"}])
+    monkeypatch.setattr(lightrag_client.time, "sleep", lambda s: None)
+    calls = []
+    busy = iter([False, True, True, False])
+
+    def pipeline_status(workspace=None):
+        calls.append("busy" if (b := next(busy)) else "idle")
+        return {"status": "success", "data": {"busy": b}}
+
+    client.get_pipeline_status = pipeline_status
+    client.delete_document = lambda *a, **k: calls.append("delete") or {
+        "status": "success", "data": {"status": "deletion_started"}}
+    client.ingest_files = lambda *a, **k: calls.append("upload") or {"status": "success", "data": {}}
+
+    client.replace_document(str(path))
+
+    assert calls == ["idle", "delete", "busy", "busy", "idle", "upload"]
+
+
+def test_replace_document_changes_nothing_when_the_delete_is_refused(tmp_path) -> None:
+    path = tmp_path / "guide.md"
+    path.write_text("x", encoding="utf-8")
+    client = _paged_client([{"id": "b", "file_path": "guide.md"}])
+    client.get_pipeline_status = Mock(return_value={"status": "success", "data": {"busy": False}})
+    client.delete_document = Mock(return_value={"status": "success", "data": {"status": "busy", "message": "indexing"}})
+    client.ingest_files = Mock()
+
+    result = client.replace_document(str(path))
+
+    assert result["status"] == "error"
+    client.ingest_files.assert_not_called()

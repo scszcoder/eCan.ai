@@ -711,7 +711,7 @@ class UniversalTableChunker:
         
         Uses LightRAG's default token-based chunking
         """
-        from lightrag.operate import chunking_by_token_size
+        from lightrag.chunker import chunking_by_token_size
         
         logger.debug("[TableChunker] Using LightRAG standard chunking")
         return chunking_by_token_size(
@@ -795,7 +795,7 @@ def universal_chunking_func(
     # If all chunks were filtered out, fall back to standard chunking
     if not valid_chunks:
         logger.warning("[TableChunker] All chunks were invalid, falling back to standard chunking")
-        from lightrag.operate import chunking_by_token_size
+        from lightrag.chunker import chunking_by_token_size
         return chunking_by_token_size(
             tokenizer,
             content,
