@@ -1390,7 +1390,8 @@ def prepare_task_with_runtime_context(
     # 2. Runtime invocation input injection.
     runtime_input = extract_runtime_invocation_input(state)
     runtime_had_response_text = False
-    if runtime_input:
+    # A prompt with a {{current_invocation_input}} slot already holds it.
+    if runtime_input and runtime_input not in task:
         task = (
             f"{task}\n\n"
             f"## Current Invocation Input\n"
@@ -3545,6 +3546,8 @@ async def acquire_or_reuse_local_agent(
         for _cb in ("register_new_step_callback", "register_done_callback"):
             if agent_kwargs.get(_cb) is not None:
                 setattr(cached, _cb, agent_kwargs[_cb])
+        # This run's files: the cached list is the run that built the agent's.
+        cached.available_file_paths = agent_kwargs.get("available_file_paths") or []
         # This run's model: the last run may have ended escalated to a stronger one.
         if llm is not None and getattr(cached, "llm", None) is not llm:
             cached.llm, cached._fallback_llm, cached._using_fallback_llm = llm, None, False
@@ -6668,7 +6671,15 @@ class BrowserRunSession:
         except Exception as _afp_err:
             logger.warning(f"[BrowserAutomation] Failed to set available_file_paths: {_afp_err}")
 
-        logger.info(f"[BrowserAutomation] Agent kwargs: {agent_kwargs}")
+        # Site logins the skill named (prompt_refs.login_files), as secrets for their domain.
+        from agent.ec_skills.browser_node.site_login import login_secrets as _login_secrets
+        _secrets = _login_secrets(self.state)
+        if _secrets:
+            agent_kwargs["sensitive_data"] = _secrets
+            logger.info(f"[BrowserAutomation] Site login available for: {sorted(_secrets)}")
+
+        logger.info(f"[BrowserAutomation] Agent kwargs: "
+                    f"{ {k: ('<secrets>' if k == 'sensitive_data' else v) for k, v in agent_kwargs.items()} }")
         logger.debug("[BROWSER USE]Agent task:", task)
 
         # Apply extract-tool max_char_limit patch from max_input_tokens.
@@ -6679,6 +6690,9 @@ class BrowserRunSession:
         # One-character labels (S, M, L, 是, 否) stay in the DOM the model sees.
         from agent.ec_skills.browser_use_extension.short_label_patch import install as _install_short_labels
         _install_short_labels()
+        # A field filled by a script (a select's read-only input) shows its current value.
+        from agent.ec_skills.browser_use_extension.field_value_patch import install as _install_field_values
+        _install_field_values()
         # A page script that loops is stopped after 30 s instead of freezing the tab.
         from agent.ec_skills.browser_use_extension.eval_timeout_patch import install as _install_eval_timeout
         _install_eval_timeout()

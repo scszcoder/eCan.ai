@@ -1,6 +1,6 @@
 from typing import Any, Generic, List, Optional, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 # Action Input Models
@@ -710,5 +710,12 @@ class NasListAction(BaseModel):
 
 class SaveElementScreenshotAction(BaseModel):
 	"""Save a PNG picture of one element of the page (e.g. a design preview area)."""
-	index: int = Field(description="Index of the element to picture, from the page's element list.")
+	index: int | None = Field(default=None, description="Index of the element to picture, from the page's element list.")
+	selector: str | None = Field(default=None, description="CSS selector of the element, for one without an index (e.g. a canvas area).")
 	path: str = Field(description="Full local path of the .png to write, e.g. 'C:/work/design1_effect.png'.")
+
+	@model_validator(mode="after")
+	def _index_or_selector(self):
+		if self.index is None and not self.selector:
+			raise ValueError("give index or selector")
+		return self

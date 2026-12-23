@@ -433,6 +433,15 @@ def _provide_store_id(state: dict, mainwin: Any) -> str:
     return resolve_store_id(state)
 
 
+def _provide_current_invocation_input(state: dict, mainwin: Any) -> str:
+    """{{current_invocation_input}}: the items a code step left for this browser step
+    (attributes.current_invocation_input, or the run's input). The runner also appends it;
+    without this the slot stayed empty and the "missing data" note told the agent to skip
+    every order it had been given (hosonshop previews, 2026-12-13)."""
+    from agent.ec_skills.browser_node.build_helpers import extract_runtime_invocation_input
+    return extract_runtime_invocation_input(state)
+
+
 # Register all built-in providers
 register_provider("skills_schema", _provide_skills_schema)
 register_provider("tools_schema", _provide_tools_schema)
@@ -446,6 +455,7 @@ register_provider("human_input", _provide_human_input)
 register_provider("step_count", _provide_step_count)
 register_provider("max_steps", _provide_max_steps)
 register_provider("store_id", _provide_store_id)
+register_provider("current_invocation_input", _provide_current_invocation_input)
 
 # ---------------------------------------------------------------------------
 # Reserved variable names — toolset/skillset names must not clash with these
