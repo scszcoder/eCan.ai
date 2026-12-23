@@ -1,0 +1,3 @@
+# browser-use 1.0 needs mcp 2.x and other pins that conflict with eCan's, so the
+# crawler has its own Python environment. Never add this to requirements-base.txt.
+browser-use==1.0.12
