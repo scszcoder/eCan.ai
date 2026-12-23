@@ -724,6 +724,7 @@
       "customShopPlaceholder": "Enter custom shop name",
       "tools": {
         "browserUse": "browser-use",
+        "browserUse1": "browser-use 1.x (experimental, fresh browser only)",
         "crawl4ai": "crawl4ai",
         "browsebase": "browsebase"
       },

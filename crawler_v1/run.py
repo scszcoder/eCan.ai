@@ -1,6 +1,9 @@
 """Run one crawl job with browser-use 1.0, as a program separate from eCan.
 
-    python run.py job.json result.json
+    python run.py job.json result.json [--stop-on-stdin-close]
+
+--stop-on-stdin-close: end the run and close its browser when stdin closes, which is how eCan
+cancels a job, and what happens to a job whose eCan died.
 
 job.json:
     task         what to collect (required)
@@ -22,6 +25,7 @@ import asyncio
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -38,6 +42,21 @@ def env(name: str) -> str:
         # Without an explicit model browser-use falls back to its own paid gateway.
         raise SystemExit(f"{name} is not set")
     return value
+
+
+def trace(messages: list) -> list[dict]:
+    """Per model turn: what it said and the code it ran, in the shape of eCan's step trace."""
+    steps = []
+    for m in messages:
+        if m.kind != "response":
+            continue
+        calls = [p for p in m.parts if p.part_kind == "tool-call"]
+        steps.append({
+            "step": len(steps) + 1,
+            "goal": " ".join(p.content for p in m.parts if p.part_kind == "text")[:300],
+            "actions": [{p.tool_name: str(p.args)[:1000]} for p in calls],
+        })
+    return steps[-200:]
 
 
 async def crawl(job: dict) -> dict:
@@ -74,12 +93,31 @@ async def crawl(job: dict) -> dict:
         "steps": result.steps,
         "seconds": round(time.monotonic() - started, 1),
         "usage": dict(result.usage),
+        "trace": trace(result.messages),
     }
+
+
+async def crawl_until_stdin_closes(job: dict) -> dict:
+    loop, task = asyncio.get_running_loop(), asyncio.current_task()
+    # Watch a private copy: on Windows a child that inherits a pipe another thread is reading
+    # hangs at startup, and browser-harness's daemon inherits stdin.
+    fd, null = os.dup(0), os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
+
+    def watch() -> None:
+        while os.read(fd, 4096):  # not sys.stdin: a blocked buffered read breaks interpreter exit
+            pass
+        loop.call_soon_threadsafe(task.cancel)
+
+    threading.Thread(target=watch, daemon=True).start()
+    return await crawl(job)
 
 
 def main() -> None:
     job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    result = asyncio.run(crawl(job))
+    run = crawl_until_stdin_closes if "--stop-on-stdin-close" in sys.argv[3:] else crawl
+    result = asyncio.run(run(job))
     Path(sys.argv[2]).write_text(json.dumps(result, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
 
 

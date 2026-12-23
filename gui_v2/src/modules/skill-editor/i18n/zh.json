@@ -755,6 +755,7 @@
       "customShopPlaceholder": "输入自定义商店名称",
       "tools": {
         "browserUse": "browser-use",
+        "browserUse1": "browser-use 1.x（实验，仅限全新浏览器）",
         "crawl4ai": "crawl4ai",
         "browsebase": "browsebase"
       },

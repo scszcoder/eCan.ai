@@ -261,7 +261,7 @@ def parse_node_config(
     # config_metadata.provider still honored.
     provider = (cfg.get("provider") or "browser-use").lower()
     tool_sel = _str_content(inputs, "tool").lower()
-    if tool_sel in ("browser-use", "crawl4ai", "browsebase"):
+    if tool_sel in ("browser-use", "browser-use-1", "crawl4ai", "browsebase"):
         provider = tool_sel
 
     # Browser settings

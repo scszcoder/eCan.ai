@@ -265,6 +265,7 @@ export const FormRender = (_props: FormRenderProps<any>) => {
   // Memoized options with i18n
   const TOOL_OPTIONS = useMemo(() => [
     { label: t('nodes.browserAutomation.tools.browserUse'), value: 'browser-use' },
+    { label: t('nodes.browserAutomation.tools.browserUse1'), value: 'browser-use-1' },
     { label: t('nodes.browserAutomation.tools.crawl4ai'), value: 'crawl4ai' },
     { label: t('nodes.browserAutomation.tools.browsebase'), value: 'browsebase' },
   ], [t]);

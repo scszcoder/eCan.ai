@@ -11499,7 +11499,7 @@ def build_browser_automation_node(config_metadata: dict, node_name: str, skill_n
     provider = ((config_metadata or {}).get("provider") or "browser-use").lower()
     # GUI stores automation backend under inputsValues.tool.content (browser-use | crawl4ai | browsebase)
     _tool_sel = ((inputs.get("tool") or {}).get("content") or "").strip().lower()
-    if _tool_sel in ("browser-use", "crawl4ai", "browsebase"):
+    if _tool_sel in ("browser-use", "browser-use-1", "crawl4ai", "browsebase"):
         provider = _tool_sel
 
     action = (config_metadata or {}).get("action") or "open_page"
@@ -11987,6 +11987,7 @@ def build_browser_automation_node(config_metadata: dict, node_name: str, skill_n
         browser_driver_setting=browser_driver_setting,
         cdp_port_setting=cdp_port_setting,
         browser_profile_id_setting=browser_profile_id_setting,
+        engine=provider,
         downloads_path=downloads_path,
         actionable_field=actionable_field,
         # hook lists
@@ -12780,7 +12781,7 @@ def build_browser_automation_node(config_metadata: dict, node_name: str, skill_n
             f"elapsed_ms={(_ba_auto_time.perf_counter()-_ba_auto_t0)*1000:.0f} "
             f"provider={provider} task_len={len(task_instructions or '')}"
         )
-        if provider in ("browser-use", "crawl4ai"):
+        if provider in ("browser-use", "browser-use-1", "crawl4ai"):
             # Check if we're in cloud mode (hybrid_cloud or full_cloud)
             # In cloud mode, mainwin is not required
             is_cloud_mode = run_environment_setting in ('hybrid_cloud', 'full_cloud')
