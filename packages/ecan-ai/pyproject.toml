@@ -42,7 +42,7 @@ full = [
     "langchain>=0.1.0",
     "langchain-openai>=0.0.5",
     "langchain-anthropic>=0.1.0",
-    "browser-use>=0.11.0",
+    "browser-use>=0.11.0,<0.13.9",
     "aiohttp>=3.9.0",
 ]
 

@@ -64,7 +64,7 @@ threadpoolctl==3.6.0
 # COMPUTER VISION & IMAGE PROCESSING
 # ============================================================================
 opencv-python-headless==4.11.0.86  # headless: ~40MB, saves ~130MB vs full opencv
-pillow==12.1.1
+pillow==12.3.0
 pdf2image==1.17.0
 imutils==0.5.4
 pytesseract==0.3.13
@@ -75,7 +75,7 @@ rapidocr-onnxruntime==1.3.25  # Lightweight OCR engine (~20MB, replaces ~200MB p
 # ============================================================================
 selenium==4.32.0
 playwright==1.54.0
-browser-use==0.12.5
+browser-use==0.13.8
 # crawl4ai==0.8.0  # Commented out - no Python 3.14 wheels (requires lxml~=5.3 which lacks cp314 support)
 webdriver-manager==4.0.2
 fake-useragent==2.2.0
@@ -107,7 +107,7 @@ httpx-sse==0.4.0
 httpcore==1.0.9
 httptools==0.6.4
 httplib2==0.22.0
-requests==2.32.5
+requests==2.33.0
 requests-aws4auth==1.3.1
 requests-oauthlib==2.0.0
 requests-toolbelt==1.0.0
@@ -131,7 +131,7 @@ aioconsole==0.7.1
 aiohappyeyeballs==2.6.1
 aiolimiter==1.2.1
 aiosignal==1.4.0
-anyio==4.12.1  # Required by browser-use 0.12.5, compatible with all other packages
+anyio==4.12.1  # Required by browser-use 0.13.8, compatible with all other packages
 nest_asyncio==1.6.0
 asgiref==3.8.1
 gevent==25.9.1
@@ -175,7 +175,7 @@ pypika-tortoise==0.6.3
 # ============================================================================
 # MONITORING & TELEMETRY
 # ============================================================================
-posthog==7.7.0  # Required by browser-use 0.12.5
+posthog==7.7.0  # Required by browser-use 0.13.8
 
 # ============================================================================
 # TESTING
@@ -230,9 +230,9 @@ lxml~=5.3                   # XML/HTML processing, compatible with crawl4ai
 # ============================================================================
 # UTILITIES & HELPERS
 # ============================================================================
-click==8.3.1  # Required by browser-use 0.12.5, compatible with flask and uvicorn
+click==8.3.1  # Required by browser-use 0.13.8, compatible with flask and uvicorn
 typer==0.15.2
-rich==14.3.1
+rich==14.3.3
 tqdm==4.67.1
 tenacity==8.5.0
 backoff==2.2.1
@@ -240,7 +240,7 @@ backoff==2.2.1
 # ============================================================================
 # SYSTEM & PROCESS MANAGEMENT
 # ============================================================================
-psutil==7.2.2  # Required by browser-use 0.12.5
+psutil==7.2.2  # Required by browser-use 0.13.8
 setproctitle==1.3.7
 watchdog==4.0.1
 watchfiles==1.1.1
@@ -250,7 +250,7 @@ distro==1.9.0
 # ============================================================================
 # CONFIGURATION & ENVIRONMENT
 # ============================================================================
-python-dotenv==1.2.1
+python-dotenv==1.2.2
 
 # ============================================================================
 # LOGGING & OUTPUT
@@ -373,7 +373,7 @@ yarl==1.18.3
 zope.event==5.0
 zope.interface==6.4.post2
 TwoCaptcha==0.0.1
-mcp==1.26.0  # Required by browser-use 0.12.5, compatible with langchain-mcp-adapters
+mcp==1.26.0  # Required by browser-use 0.13.8, compatible with langchain-mcp-adapters
 asteval==1.0.6
 markdown==3.5.1
 fastuuid==0.14.0

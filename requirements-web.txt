@@ -76,7 +76,7 @@ threadpoolctl==3.6.0
 # COMPUTER VISION & IMAGE PROCESSING (Headless - no display required)
 # ============================================================================
 opencv-python-headless==4.11.0.86
-pillow==12.1.1
+pillow==12.3.0
 pdf2image==1.17.0
 imutils==0.5.4
 pytesseract==0.3.13
@@ -86,7 +86,7 @@ pytesseract==0.3.13
 # ============================================================================
 selenium==4.32.0
 playwright==1.54.0
-browser-use==0.12.5
+browser-use==0.13.8
 webdriver-manager==4.0.2
 fake-useragent==2.2.0
 beautifulsoup4==4.13.3
@@ -101,7 +101,7 @@ httpcore==1.0.9
 httptools==0.6.4
 httpx-sse==0.4.0
 httplib2==0.22.0
-requests==2.32.5
+requests==2.33.0
 requests-aws4auth==1.3.1
 requests-oauthlib==2.0.0
 requests-toolbelt==1.0.0
@@ -114,7 +114,7 @@ wsproto==1.2.0
 # ============================================================================
 # ASYNC & CONCURRENCY
 # ============================================================================
-anyio==4.12.1  # Required by browser-use 0.12.5, compatible with all other packages
+anyio==4.12.1  # Required by browser-use 0.13.8, compatible with all other packages
 aiohappyeyeballs==2.6.1
 aiofiles==24.1.0
 aioconsole==0.7.1
@@ -174,10 +174,10 @@ flatbuffers==25.2.10
 # ============================================================================
 # UTILITIES
 # ============================================================================
-python-dotenv==1.2.1
-click==8.3.1  # Required by browser-use 0.12.5, compatible with flask and uvicorn
+python-dotenv==1.2.2
+click==8.3.1  # Required by browser-use 0.13.8, compatible with flask and uvicorn
 typer==0.15.2
-rich==14.3.1
+rich==14.3.3
 colorama==0.4.6
 colorlog==6.8.2
 tqdm==4.67.1
@@ -187,7 +187,7 @@ schedule==1.2.2
 watchdog==4.0.1
 watchfiles==1.1.1
 setproctitle==1.3.7
-psutil==7.2.2  # Required by browser-use 0.12.5
+psutil==7.2.2  # Required by browser-use 0.13.8
 py-cpuinfo==9.0.0
 distro==1.9.0
 
@@ -258,7 +258,7 @@ networkx==3.4.2
 # ============================================================================
 # MCP (Model Context Protocol)
 # ============================================================================
-mcp==1.26.0  # Required by browser-use 0.12.5, compatible with langchain-mcp-adapters
+mcp==1.26.0  # Required by browser-use 0.13.8, compatible with langchain-mcp-adapters
 
 # ============================================================================
 # DOCUMENT PROCESSING
@@ -308,7 +308,7 @@ pymongo>=4.0.0,<5.0.0
 # ============================================================================
 # MONITORING & TELEMETRY
 # ============================================================================
-posthog==7.7.0  # Required by browser-use 0.12.5
+posthog==7.7.0  # Required by browser-use 0.13.8
 
 # ============================================================================
 # MISCELLANEOUS
