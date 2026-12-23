@@ -149,6 +149,9 @@ def create_lambda_proxy_langchain(
         'X-Provider': provider,
         'X-User-Id': user_id,
     }
+    if provider.lower() == 'ecanai':
+        # The proxy itself, not a model vendor: the US proxy refuses it (502). It goes by the model name.
+        del default_headers['X-Provider']
 
     # Build base_url — Lambda Function URL serves /v1/chat/completions
     base_url = lambda_endpoint.rstrip('/') + '/v1'

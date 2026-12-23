@@ -302,6 +302,10 @@ class ChatLambdaProxy(BaseChatModel):
             'user_id': self.user_id,
             'stream': False,
         }
+        if self.provider_name.lower() == 'ecanai':
+            # eCanAI is the proxy itself, not a model vendor: the US proxy answers 502
+            # "Unknown provider: ecanai". Without the field it goes by the model name.
+            del payload['provider']
         cache_marked = _explicit_cache_on(self.model) and _mark_system_cached(serialized_messages)
         if _thinking_off_flag(self.model):
             # The proxy runs qwen in thinking mode unless the caller says

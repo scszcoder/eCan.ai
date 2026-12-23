@@ -9,8 +9,8 @@ from agent.ec_skills.browser_use_extension.lambda_proxy_llm import ChatLambdaPro
 HOST = "https://example.invalid/api/llm-proxy"
 
 
-def _payload(model):
-    llm = ChatLambdaProxy(model=model, provider_name="eCanAI", user_id="u", lambda_endpoint=HOST,
+def _payload(model, provider="eCanAI"):
+    llm = ChatLambdaProxy(model=model, provider_name=provider, user_id="u", lambda_endpoint=HOST,
                           auth_token="t", max_retries=1)
     seen = []
 
@@ -28,3 +28,19 @@ def test_qwen_calls_turn_thinking_off():
 
 def test_other_models_get_no_dashscope_field():
     assert "enable_thinking" not in _payload("gpt-5.4")
+
+
+def test_ecanai_is_not_sent_as_a_model_vendor():
+    # The US proxy refuses it: 502 "Unknown provider: ecanai" (2026-12-23).
+    assert "provider" not in _payload("gpt-5.4")
+    assert _payload("gpt-5.4", "openai")["provider"] == "openai"
+
+
+def test_llm_node_does_not_send_ecanai_as_a_vendor_either():
+    from agent.ec_skills.lambda_proxy_langchain import create_lambda_proxy_langchain
+
+    def headers(provider):
+        return create_lambda_proxy_langchain(provider=provider, model="gpt-5.4", user_id="u",
+                                             lambda_endpoint=HOST, auth_token="t").default_headers
+    assert "X-Provider" not in headers("eCanAI")
+    assert headers("openai")["X-Provider"] == "openai"
