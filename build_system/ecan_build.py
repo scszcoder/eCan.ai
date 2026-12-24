@@ -345,6 +345,10 @@ class InstallerBuilder:
                 print("[ERROR] Bundled Chromium is incomplete — refusing to build a browserless installer")
                 return False
 
+            # browser-use 1.x's own Python, for browser nodes with the "browser-use-1" tool.
+            if not self._bundle_bu1_python():
+                return False
+
             # Create Inno Setup script
             iss_file = self._create_inno_script()
             if not iss_file:
@@ -355,6 +359,21 @@ class InstallerBuilder:
 
         except Exception as e:
             print(f"[ERROR] Windows installer creation failed: {e}")
+            return False
+
+    def _bundle_bu1_python(self) -> bool:
+        """After PyInstaller, so it neither rewrites nor drops these files."""
+        from build_system import bu1_python
+
+        installer = self.config.config.get("installer", {})
+        name = (installer.get("app_name") or installer.get("windows", {}).get("app_name")
+                or self.config.get_app_info().get("name", "eCan"))
+        try:
+            bu1_python.build(self.project_root / "dist" / name / "_internal" / "third_party" / "bu1_python",
+                             self.project_root / "crawler_v1" / "requirements.lock.txt")
+            return True
+        except Exception as e:
+            print(f"[BU1][FATAL] browser-use 1.x could not be bundled: {e}")
             return False
 
     def _check_inno_setup(self) -> bool:

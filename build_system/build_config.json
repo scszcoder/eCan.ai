@@ -86,6 +86,7 @@
         "common",
         "utils",
         "agent",
+        "crawler_v1",
         "knowledge",
         "settings",
         "skills",

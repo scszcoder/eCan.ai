@@ -57,7 +57,7 @@ def test_plain_node_is_supported():
 
 
 @pytest.mark.parametrize("over", [
-    {"browser_type_setting": "fingerprint"}, {"browser_profile_id_setting": "p1"}, {"user_data_dir_setting": "d"},
+    {"browser_type_setting": "existing chrome"}, {"browser_profile_id_setting": "p1"}, {"user_data_dir_setting": "d"},
     {"use_pc_chrome_setting": True}, {"event_monitor_configs": ["m"]}, {"node_excluded_actions": ["click"]},
     {"privacy_strategy_setting": "mask"}, {"run_environment_setting": "full_cloud"},
 ])
@@ -121,3 +121,15 @@ def test_login_token_goes_before_a_saved_key(monkeypatch, token, used):
     monkeypatch.setattr(endpoints, "llm_proxy_session_token", lambda: token)
     monkeypatch.setattr(store.secure_store, "get", lambda *a, **k: "saved")
     assert engine_v1._llm_env("m")["CRAWLER_LLM_KEY"] == used
+
+
+def test_the_installer_bundles_what_the_engine_starts():
+    from pathlib import Path
+    root = Path(engine_v1.__file__).resolve().parents[3]
+    build = (root / "build_system" / "ecan_build.py").read_text(encoding="utf-8")
+    assert engine_v1.BUNDLED_PYTHON.relative_to(root).as_posix() == "third_party/bu1_python/python.exe"
+    assert '"_internal" / "third_party" / "bu1_python"' in build
+    assert "crawler_v1" in json.loads((root / "build_system" / "build_config.json").read_text(encoding="utf-8"))[
+        "build"]["data_files"]["directories"]
+    wanted = [l for l in (root / "crawler_v1" / "requirements.txt").read_text().splitlines() if "==" in l]
+    assert wanted and set(wanted) <= set((root / "crawler_v1" / "requirements.lock.txt").read_text().splitlines())
