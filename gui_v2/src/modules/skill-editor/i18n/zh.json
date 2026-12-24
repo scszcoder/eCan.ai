@@ -762,6 +762,7 @@
       "browsers": {
         "newChromium": "新建 Chromium",
         "existingChrome": "现有 Chrome",
+        "shared": "本次技能运行共用（0.x 和 1.x 节点轮流使用）",
         "adsPower": "Ads Power",
         "ziniao": "紫鸟",
         "multiLogin": "Multi-Login",

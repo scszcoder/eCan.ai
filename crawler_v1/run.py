@@ -10,6 +10,7 @@ job.json:
     schema       JSON schema of the answer (an object); omit for plain text
     workspace    folder for the files the agent saves (required)
     headless     (default true)
+    cdp_url      address of a running browser to work in; omit for a fresh one
     vision       send screenshots to the model (default true)
     max_steps, timeout (seconds)
 
@@ -17,9 +18,10 @@ The model comes from the environment: CRAWLER_LLM_BASE (eCan's llm-proxy, ending
 /v1), CRAWLER_LLM_KEY, CRAWLER_LLM_MODEL.
 
 The agent writes and runs Python on this PC with the user's own rights, and it is not a
-sandbox. Every job gets a fresh browser of its own: a job cannot name a profile folder or
-a running browser. Attached to a store browser with one open tab, 1.0 takes that tab over
-and navigates it away (tested 2026-12-23: the chat page was gone).
+sandbox. So never give a job the address of a browser with a login that matters: cdp_url is for
+the browser of a skill run (eCan's shared_browser.py). With one tab open 1.0 takes that tab over
+and navigates it away (tested 2026-12-23: a store's chat page was gone); with several it opens
+its own. The browser stays open when the job ends.
 """
 import asyncio
 import json
@@ -33,7 +35,7 @@ os.environ["ANONYMIZED_TELEMETRY"] = "false"  # read at import; also stops the m
 
 from browser_use import Agent, Browser, ChatOpenAI  # noqa: E402
 
-JOB_KEYS = {"task", "schema", "workspace", "headless", "vision", "max_steps", "timeout"}
+JOB_KEYS = {"task", "schema", "workspace", "headless", "vision", "max_steps", "timeout", "cdp_url"}
 
 
 def env(name: str) -> str:
@@ -65,7 +67,10 @@ async def crawl(job: dict) -> dict:
         raise SystemExit(f"unknown job keys: {sorted(unknown)}")
     llm = ChatOpenAI(env("CRAWLER_LLM_MODEL"), api_key=env("CRAWLER_LLM_KEY"), base_url=env("CRAWLER_LLM_BASE"))
     # The kind is always given: a bare Browser() is browser-use's paid cloud browser.
-    browser = Browser("chromium", headless=job.get("headless", True))
+    if job.get("cdp_url"):
+        browser = Browser(cdp_url=job["cdp_url"])
+    else:
+        browser = Browser("chromium", headless=job.get("headless", True))
     schema = None
     if job.get("schema"):
         from pydantic_ai import StructuredDict

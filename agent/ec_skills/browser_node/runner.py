@@ -6842,6 +6842,28 @@ class BrowserRunSession:
             agent_ref["agent"] = agent
             return agent, last_known_focus_target_id
 
+        if getattr(self, "shared_url", None):
+            # The skill run's own browser (shared_browser.py). A new session every time: keep_alive
+            # off, so this one disconnects at the end of the run and leaves the browser open.
+            from browser_use import BrowserSession
+            _bu_scope_key = _bh.resolve_browser_scope_key(
+                state, node_name=self.ctx.node_name, skill_name=self.ctx.skill_name)
+            _bh.scrub_bu_agent(_bh.cached_bu_agents.pop(_bu_scope_key, None))
+            agent = await _acquire_agent(
+                AgentClass=AgentClass,
+                task=task,
+                llm=llm,
+                controller=controller,
+                agent_kwargs=agent_kwargs,
+                bu_scope_key=_bu_scope_key,
+                cached_bu_agents=_bh.cached_bu_agents,
+                loop_history_mode=self.ctx.loop_history_mode,
+                fp_profile=None,
+                browser_session=BrowserSession(cdp_url=self.shared_url, keep_alive=False),
+            )
+            agent_ref["agent"] = agent
+            return agent, last_known_focus_target_id
+
         # Mode 2: Connect to existing browser via CDP.
         logger.info(
             f"[BrowserAutomation] Mode: existing browser - connecting via CDP "
@@ -7574,6 +7596,14 @@ class BrowserRunSession:
         )
 
     async def run(self) -> dict:
+        from agent.ec_skills.browser_node import shared_browser
+        if self.ctx.browser_type_setting != shared_browser.SHARED:
+            return await self._run()
+        shared_browser.check_supported(self.ctx)
+        with shared_browser.turn(self.ctx.node_name, bool(self.ctx.node_headless)) as self.shared_url:
+            return await self._run()
+
+    async def _run(self) -> dict:
         # Unpack instance args into bare names so the body below
         # can stay verbatim from the original ``_run_browser_use``.
         task = self.task
@@ -7680,7 +7710,7 @@ class BrowserRunSession:
                 return None
 
             if use_v1:
-                return await engine_v1.run(self.ctx, task, state)
+                return await engine_v1.run(self.ctx, task, state, getattr(self, "shared_url", None))
 
             # Determine run mode (passive / cloud-agent / full-local).
             passive_enabled, cloud_agent_enabled = self._resolve_run_mode()

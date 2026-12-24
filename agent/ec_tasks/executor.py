@@ -161,6 +161,13 @@ class TaskExecutor:
             except Exception:
                 _is_interrupted = False
 
+            if not _is_interrupted:
+                try:
+                    from agent.ec_skills.browser_node import shared_browser
+                    shared_browser.close(self.task.id)
+                except Exception as e:  # must not cost the task its checkpoint cleanup
+                    logger.debug(f"[TaskExecutor] shared browser not closed: {e}")
+
             if _is_interrupted:
                 logger.info(
                     f"[TaskExecutor] Skipping checkpoint delete for task "

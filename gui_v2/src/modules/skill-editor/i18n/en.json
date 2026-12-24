@@ -731,6 +731,7 @@
       "browsers": {
         "newChromium": "New Chromium",
         "existingChrome": "Existing Chrome",
+        "shared": "Shared in this skill run (0.x and 1.x nodes, one at a time)",
         "adsPower": "Ads Power",
         "ziniao": "Ziniao",
         "multiLogin": "Multi-Login",

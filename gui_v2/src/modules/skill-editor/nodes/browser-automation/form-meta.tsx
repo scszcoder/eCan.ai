@@ -266,13 +266,14 @@ export const FormRender = (_props: FormRenderProps<any>) => {
   const TOOL_OPTIONS = useMemo(() => [
     { label: t('nodes.browserAutomation.tools.browserUse'), value: 'browser-use' },
     { label: t('nodes.browserAutomation.tools.browserUse1'), value: 'browser-use-1' },
-    { label: t('nodes.browserAutomation.tools.crawl4ai'), value: 'crawl4ai' },
-    { label: t('nodes.browserAutomation.tools.browsebase'), value: 'browsebase' },
+    { label: t('nodes.browserAutomation.tools.crawl4ai'), value: 'crawl4ai', disabled: true },
+    { label: t('nodes.browserAutomation.tools.browsebase'), value: 'browsebase', disabled: true },
   ], [t]);
 
   const BROWSER_OPTIONS = useMemo(() => [
     { label: t('nodes.browserAutomation.browsers.newChromium'), value: 'new chromium' },
     { label: t('nodes.browserAutomation.browsers.existingChrome'), value: 'existing chrome' },
+    { label: t('nodes.browserAutomation.browsers.shared'), value: 'shared' },
     { label: t('nodes.browserAutomation.browsers.adsPower'), value: 'ads power' },
     { label: t('nodes.browserAutomation.browsers.ziniao'), value: 'ziniao' },
     { label: t('nodes.browserAutomation.browsers.multiLogin'), value: 'multi-login' },

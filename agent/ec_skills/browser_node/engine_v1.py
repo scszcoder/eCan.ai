@@ -5,7 +5,7 @@ has no BrowserSession, DomService, event bus or custom-action injection. So it n
 this process: a node whose tool is "browser-use-1" hands its task to ``crawler_v1/run.py``
 under the Python named by ECAN_BU1_PYTHON, and gets a JSON result back.
 
-Every run gets a fresh browser. Store browsers, chat monitors and action filters stay with
+A run gets a fresh browser, or the skill run's shared one (shared_browser.py). Store browsers, chat monitors and action filters stay with
 the 0.13 engine; a node that asks for them here is refused, never run without them.
 """
 from __future__ import annotations
@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from agent.ec_skills.browser_node.shared_browser import SHARED
 from utils.logger_helper import logger_helper as logger
 
 ENGINE = "browser-use-1"
@@ -33,7 +34,7 @@ _SECRET = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH", re.I)
 def unsupported(ctx: Any) -> list[str]:
     """The node settings this engine cannot honour."""
     checks = {
-        f"browser '{ctx.browser_type_setting}' (only 'new chromium')": ctx.browser_type_setting != "new chromium",
+        f"browser '{ctx.browser_type_setting}' (only 'new chromium' or 'shared')": ctx.browser_type_setting not in ("new chromium", SHARED),
         "browser profile": ctx.browser_profile_id_setting,
         "user data folder": ctx.user_data_dir_setting,
         "PC Chrome": ctx.use_pc_chrome_setting,
@@ -141,8 +142,9 @@ async def run_job(job: dict, llm_env: dict[str, str], cancel: Any = None) -> dic
     return {**json.loads(result_file.read_text(encoding="utf-8")), "workspace": job["workspace"]}
 
 
-async def run(ctx: Any, task: str, state: dict | None) -> dict:
-    """The browser node's run on this engine, in the shape the 0.13 engine returns."""
+async def run(ctx: Any, task: str, state: dict | None, cdp_url: str | None = None) -> dict:
+    """The browser node's run on this engine, in the shape the 0.13 engine returns.
+    *cdp_url*: the shared browser to work in, instead of a fresh one."""
     from agent.ec_tasks import cancellation_registry
 
     task_id = (state.get("attributes") or {}).get("task_id") if isinstance(state, dict) else None
@@ -152,6 +154,7 @@ async def run(ctx: Any, task: str, state: dict | None) -> dict:
         "vision": bool(ctx.node_use_vision),
         "max_steps": int(ctx.node_max_steps or 60),
         "timeout": int(float(ctx.node_timeout_seconds or 900)),
+        **({"cdp_url": cdp_url} if cdp_url else {}),
     }
     r = await run_job(job, _llm_env(ctx.node_model_name), cancellation_registry.get(task_id) if task_id else None)
     logger.info(f"[engine_v1] node={ctx.node_name} status={r['status']} steps={r['steps']} "
