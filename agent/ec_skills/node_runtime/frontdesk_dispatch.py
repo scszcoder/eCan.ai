@@ -1458,6 +1458,9 @@ async def _open_tab_for_session(
         return ""
 
     try:
+        if hasattr(session, "open_tab"):  # a StoreBrowser
+            opened_tabs[session_id] = await session.open_tab(chat_url)
+            return opened_tabs[session_id]
         from browser_use.browser.events import NavigateToUrlEvent
         await session.event_bus.dispatch(NavigateToUrlEvent(url=chat_url, new_tab=True))
         await asyncio.sleep(0.8)
