@@ -33,6 +33,7 @@ from pathlib import Path
 
 os.environ["ANONYMIZED_TELEMETRY"] = "false"  # read at import; also stops the model's problem reports
 
+import jsonschema  # noqa: E402
 from browser_use import Agent, Browser, ChatOpenAI  # noqa: E402
 
 JOB_KEYS = {"task", "schema", "workspace", "headless", "vision", "max_steps", "timeout", "cdp_url"}
@@ -59,6 +60,18 @@ def trace(messages: list) -> list[dict]:
             "actions": [{p.tool_name: str(p.args)[:1000]} for p in calls],
         })
     return steps[-200:]
+
+
+def check_answer(result: dict, schema: dict | None) -> dict:
+    """An answer that does not match the job's schema is an error: 1.0 accepts any JSON object,
+    even the text of a tool call that never ran."""
+    if schema and result["status"] == "completed":
+        try:
+            jsonschema.validate(result["output"], schema)
+        except jsonschema.ValidationError as e:
+            return {**result, "status": "error", "success": False, "output": None, "partial": result["output"],
+                    "error": f"answer does not match the schema: {e.message}"}
+    return result
 
 
 async def crawl(job: dict) -> dict:
@@ -89,7 +102,7 @@ async def crawl(job: dict) -> dict:
     )
     started = time.monotonic()
     result = await agent.run(max_steps=job.get("max_steps", 60), timeout=job.get("timeout", 900))
-    return {
+    return check_answer({
         "status": result.status,
         "success": result.success,
         "output": result.output if result.status == "completed" else None,
@@ -99,7 +112,7 @@ async def crawl(job: dict) -> dict:
         "seconds": round(time.monotonic() - started, 1),
         "usage": dict(result.usage),
         "trace": trace(result.messages),
-    }
+    }, job.get("schema"))
 
 
 async def crawl_until_stdin_closes(job: dict) -> dict:
