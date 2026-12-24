@@ -6701,6 +6701,9 @@ class BrowserRunSession:
         # An iframe removed while the page is read no longer blanks the whole page.
         from agent.ec_skills.browser_use_extension.vanished_frame_patch import install as _install_vanished_frame
         _install_vanished_frame()
+        # A list fetched after "load" is on the page before the agent looks.
+        from agent.ec_skills.browser_use_extension.page_settle_patch import install as _install_page_settle
+        _install_page_settle()
 
         # NOTE (2026-05-11): the "serialize browser-use's get_browser_state_summary
         # via the per-session CDP operation lock" patch was REMOVED — it was
