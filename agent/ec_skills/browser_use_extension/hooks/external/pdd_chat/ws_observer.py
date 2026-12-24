@@ -116,6 +116,10 @@ class _State:
         self.kicked_since = 0.0
         self.last_reclaim_at = 0.0
         self.last_list: Dict[str, int] = {}               # the last list check: rows / waiting / dispatched
+        self.cdp_url = ""
+        self.target_id = ""                               # the tab we read, and our session on it
+        self.sid = ""
+        self.no_chat_page = False
 
     def first_time(self, key: str) -> bool:
         if not key or key in self.seen:
@@ -265,6 +269,42 @@ async def _eval(client, sid: str, js: str) -> Any:
     return (r.get("result") or {}).get("value")
 
 
+async def _follow_chat_page(client, state: _State, reattach: bool = False) -> bool:
+    """Keep reading the store's chat page when it moves to another tab.
+
+    An observer that started on the login page stayed there: the chat page then opened in a
+    new tab, was closed as a duplicate, and the observer ended for good with its own tab.
+    The page monitor, which cannot tell who wrote a message, then answered our own replies
+    all day (2026-12-24). False: the browser cannot be reached any more.
+    """
+    try:
+        infos = (await client.send_raw("Target.getTargets", {})).get("targetInfos") or []
+        chat = [str(i.get("targetId")) for i in infos
+                if i.get("type") == "page" and dom.is_chat_url(i.get("url") or "")]
+        if not chat:
+            if not state.no_chat_page:
+                logger.warning("[PDD-WS] no 拼多多 chat page is open (signed out?); waiting for one")
+            state.no_chat_page = True
+            return True
+        state.no_chat_page = False
+        if state.target_id in chat and not reattach:
+            return True
+        target_id = state.target_id if state.target_id in chat else chat[0]
+        sid = (await client.send_raw("Target.attachToTarget", {"targetId": target_id, "flatten": True}))["sessionId"]
+        await client.send_raw("Network.enable", {}, session_id=sid)
+    except Exception as exc:
+        logger.warning(f"[PDD-WS] could not look for the chat page: {exc}")
+        return False
+    _LIVE_BY_TAB.pop((state.cdp_url, state.target_id), None)
+    previous = _LIVE_BY_TAB.pop((state.cdp_url, target_id), None)
+    if previous is not None and previous is not client:
+        await stop_ws_shadow_observer(previous)
+    logger.info(f"[PDD-WS] now reading the chat page on tab {target_id[-6:]} (was {state.target_id[-6:]})")
+    state.target_id, state.sid = target_id, sid
+    _LIVE_BY_TAB[(state.cdp_url, target_id)] = client
+    return True
+
+
 async def _ensure_single_session(client, sid: str, target_id: str, state: _State) -> None:
     """Exactly one PDD chat page, ours, holding the session.
 
@@ -278,6 +318,9 @@ async def _ensure_single_session(client, sid: str, target_id: str, state: _State
     except Exception as exc:
         logger.debug(f"[PDD-WS] tab survey failed: {exc}")
         infos = []
+    ours = next((i for i in infos if str(i.get("targetId") or "") == target_id), {})
+    if not dom.is_chat_url(ours.get("url") or ""):
+        return                       # ours is no chat page: never close the one that is
     for info in infos:
         tid = str(info.get("targetId") or "")
         if info.get("type") == "page" and tid != target_id and dom.is_chat_url(info.get("url") or ""):
@@ -336,17 +379,24 @@ async def _watch_list(client, sid: str, state: _State, session: Any, target_id: 
     While the observer is live the page's DOM monitor stands down, so a socket that
     stops carrying pushes left the store blind (2026-10-02 run: attached while the
     page was still loading, never got a frame; a goods card and a follow-up went
-    unanswered). A waiting conversation is dispatched from here instead; if the list
-    cannot be read, the observer stops claiming dispatch and the DOM monitor resumes.
+    unanswered). A waiting conversation is dispatched from here instead. If the chat page
+    moves to another tab, so does the observer; if the browser is gone, the observer stops
+    claiming dispatch and the DOM monitor resumes.
     """
+    state.target_id, state.sid = target_id, sid
     last_stats = time.time()
     watch_started = time.time()
     zero_frame_warned = False
     while True:
         await asyncio.sleep(LIST_CHECK_S)
-        if target_id:
-            await _ensure_single_session(client, sid, target_id, state)
-        if not await _cold_start(client, sid, state, reason="list check"):
+        ok = not state.target_id or await _follow_chat_page(client, state)
+        if ok and state.no_chat_page:
+            continue
+        if ok and state.target_id:
+            await _ensure_single_session(client, state.sid, state.target_id, state)
+        if ok and not await _cold_start(client, state.sid, state, reason="list check"):
+            ok = bool(state.target_id) and await _follow_chat_page(client, state, reattach=True)
+        if not ok:
             ws_session.set_dispatch_live(False, session)
             logger.warning("[PDD-WS] list check failed; page monitor takes over detection")
             return
@@ -365,7 +415,7 @@ async def _watch_list(client, sid: str, state: _State, session: Any, target_id: 
         if not zero_frame_warned and state.stats.get("frames", 0) == 0 and age >= 120:
             zero_frame_warned = True
             logger.warning(
-                f"[PDD-WS] observer on tab …{str(target_id)[-6:]} has received 0 socket "
+                f"[PDD-WS] observer on tab …{str(state.target_id)[-6:]} has received 0 socket "
                 f"frames in {age:.0f}s but still claims dispatch — page monitor stays "
                 f"paused (readiness frozen); label={state.label!r}"
             )
@@ -406,10 +456,11 @@ async def start_ws_shadow_observer(session: Any, target_id: str, label: str = ""
             await client.stop()
             return None
         state = _State(dispatch_fn, label)
+        state.cdp_url, state.target_id, state.sid = str(cdp_url), str(target_id), sid
         setattr(client, _HANDLE_ATTR, state)
 
         def _on_frame(params, session_id=None):
-            if session_id != sid:
+            if session_id != state.sid:
                 return
             try:
                 state.on_frame((params.get("response") or {}).get("payloadData", ""))
@@ -422,7 +473,7 @@ async def start_ws_shadow_observer(session: Any, target_id: str, label: str = ""
 
         def _on_socket(event: str):
             def handler(params, session_id=None):
-                if session_id == sid:
+                if session_id == state.sid:
                     logger.info(f"[PDD-WS] socket {event}: {str(params.get('url') or params.get('requestId'))[:120]}")
             return handler
         client._event_registry.register("Network.webSocketCreated", _on_socket("opened"))
@@ -434,12 +485,13 @@ async def start_ws_shadow_observer(session: Any, target_id: str, label: str = ""
             f"[PDD-WS] observer live on tab {target_id[-6:]} label={label!r} "
             f"session={id(session):x} replaced_previous={previous is not None}"
         )
-        state.rescan = lambda: _cold_start(client, sid, state, reason="rescan after undecodable push")
-        await _ensure_single_session(client, sid, target_id, state)
-        await _cold_start(client, sid, state)
-        state.watch_task = asyncio.get_running_loop().create_task(
-            _watch_list(client, sid, state, session, target_id))
+        state.rescan = lambda: _cold_start(client, state.sid, state, reason="rescan after undecodable push")
         _LIVE_BY_TAB[tab_key] = client
+        await _follow_chat_page(client, state)
+        await _ensure_single_session(client, state.sid, state.target_id, state)
+        await _cold_start(client, state.sid, state)
+        state.watch_task = asyncio.get_running_loop().create_task(
+            _watch_list(client, state.sid, state, session, state.target_id))
         return client
     except Exception as exc:
         logger.warning(f"[PDD-WS] observer failed to start: {exc}")

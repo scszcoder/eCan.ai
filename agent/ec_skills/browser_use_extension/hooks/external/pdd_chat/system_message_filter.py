@@ -10,6 +10,7 @@ _NOISE = (
     ("unread_hint", "“未读”表示对方尚未阅读您的消息"),
     ("faq_setup_hint", "您好像还没有配置消费者问到的常见问题回答"),
     ("robot_label", "-自动回复"),
+    ("robot_paused_notice", "机器人已暂停接待"),
     ("inducement_warning", "严禁与消费者交换手机号"),
 )
 

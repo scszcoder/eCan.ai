@@ -59,7 +59,9 @@ Record today's reply time and duplicate count as the baseline.
   needed it. So step 4 only has to wait for the monitor. The sample is small: check again before step 4.
 - 飞鸽 reply time from the two test messages: 24 s and about 10 s. The logs hold too few other 飞鸽 replies.
 - **拼多多 answers itself.** 12-24 17:40: 7 replies to one customer in 30 s. The page monitor passed our own
-  replies and 拼多多's 机器人已暂停接待 notice on as customer messages. Fix before 拼多多 moves in step 3.
+  replies and 拼多多's 机器人已暂停接待 notice on as customer messages, because the websocket observer had ended.
+  Fixed: the observer now follows the chat page (`tests/unit/test_pdd_follows_chat_page.py`). The page monitor
+  itself still cannot tell who wrote a message; step 2 should give it that.
 
 ### Step 1: `StoreBrowser`
 Write the class; use `open_tab` in `frontdesk_dispatch.py`.
