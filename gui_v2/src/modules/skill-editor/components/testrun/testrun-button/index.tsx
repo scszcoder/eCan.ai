@@ -165,6 +165,7 @@ export function TestRunButton(props: { disabled: boolean }) {
 
       const response = await ipcApi.runSkill(username, skillPayload, metaData);
       if (!response?.success) {
+        setRunningNodeId(null);
         Notification.error({
           title: t('testrun.backendRunFailed'),
           content: response?.error?.message || t('testrun.unknownError'),

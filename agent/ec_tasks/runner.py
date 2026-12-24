@@ -7712,6 +7712,13 @@ class TaskRunner(Generic[Context]):
                     _retire_one_off(self.agent, current_task, False)
                 break
             
+            # A finished dev run has no state left. Checked before looking for work, or
+            # every skill-editor Run ran the skill a second time (2026-12-23).
+            if "dev" in triggers and dev_single_run and (
+                self._dev_exit_requested or task2run.id not in self._task_states
+            ):
+                break
+            
             loop_count += 1
             msg = None
             message_taken = False
@@ -7861,11 +7868,9 @@ class TaskRunner(Generic[Context]):
         
         # --- Dev mode: initial kickoff ---
         if has_dev and current_task:
-            if current_task.id not in self._task_states:
-                self._task_states[current_task.id] = {'justStarted': True}
-            
-            state = self._task_states[current_task.id]
-            if state.get('justStarted', True) and not state.get('dev_auto_started'):
+            # launch_dev_run sets the state; none means the run is over, not that it never began.
+            state = self._task_states.get(current_task.id)
+            if state is not None and state.get('justStarted', True) and not state.get('dev_auto_started'):
                 state['dev_auto_started'] = True
                 return current_task, {"__dev_kickoff__": True, "__trigger_source__": "dev"}, False
         

@@ -122,6 +122,13 @@ def handle_run_skill(request: IPCRequest, params: Optional[Any]) -> IPCResponse:
         if run_in_cloud:
             results = _run_skill_in_cloud(ctx, skill, meta_data)
         else:
+            # Agents take a minute or two to load after a start. A Run before that was dropped
+            # while the editor was told it had started (2026-12-23).
+            if not getattr(ctx.main_window, "agents", None):
+                return create_error_response(
+                    request, 'NOT_READY',
+                    "eCan 还在加载智能体，请稍等一两分钟再运行。(eCan is still loading its agents. Run again in a minute or two.)")
+
             # Lazy import to avoid slow startup
             from agent.ec_skills.dev_utils.skill_dev_utils import run_dev_skill
             import threading
@@ -151,6 +158,9 @@ def handle_run_skill(request: IPCRequest, params: Optional[Any]) -> IPCResponse:
             # Wait for task launch to complete (launch_dev_run_task submits to thread pool
             # and returns quickly; the 8s covers the rare case of cancelling a previous run)
             launch_done.wait(timeout=8.0)
+            if result_holder.get('success') is False:
+                return create_error_response(
+                    request, 'RUN_SKILL_ERROR', f"The skill did not start: {result_holder.get('error') or 'unknown error'}")
 
             results = {
                 "success": result_holder.get('success', True),
