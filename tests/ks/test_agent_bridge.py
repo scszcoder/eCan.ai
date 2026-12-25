@@ -161,6 +161,11 @@ def test_the_stores_own_rule_wins_over_the_template_per_topic():
     assert [r["reference_id"] for r in meta["data"]["references"]] == ["default_policy_shipping"]
 
 
+def test_the_template_promises_no_free_return_shipping():
+    # 小店二号 2026-12-25: "多数订单含运费险" was sent for a store that never said so.
+    assert "赠送运费险" not in ab.default_policies()["returns"]
+
+
 def test_the_backend_template_is_the_frontends_word_for_word():
     import json
     import os
