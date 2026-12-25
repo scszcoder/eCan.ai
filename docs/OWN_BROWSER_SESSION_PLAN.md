@@ -107,16 +107,22 @@ loads both chat platforms with their send tools, and runs a front desk on a real
 
 ### Step 5: AI-driven skills to 1.x
 One skill at a time, each compared with its 0.x version on result, steps, time and tokens.
-Needed first:
+`ECAN_BU1_SKILLS` (run.env) names the skills whose browser-use nodes run on 1.x, `*` for all; unset, nothing changes.
+Front desks and cloud runs are never moved.
 
-| Gap | Work |
+| Gap | Now |
 |---|---|
-| The export copy failed on 1.x (KEN, 12-25) | Find why 查看导出记录 did not open; see below |
-| Conversation outgrew the AI server's request limit (413) | Set 1.x's `max_context_chars` |
-| Our custom actions get no session in 1.x | They take a `StoreBrowser` instead |
-| 1.x runs in its own process | Pass actions through a bridge (see decision 1) |
-| Allowed/excluded actions, privacy, cloud runs | Not supported by our 1.x engine today; needed by some nodes |
-| 1.x runs its own Python | Limits are enforced outside it, as `store_window.py` does for the browser |
+| The export copy failed on 1.x (KEN, 12-25) | Cause found, see below; needs the store's front desk on step 3 |
+| Conversation outgrew the AI server's request limit (413) | 1.x uses the server's direct route, as 0.x does |
+| eCan's own tools | Offered through a bridge (`agent_tools.py`), on the tab the agent used last. Tools that take a 0.x element index are left out; 1.x does those in Python |
+| Existing Chrome, AdsPower, a store browser that is not running | Acquired like a 0.x node's browser; 1.x still sees only its own windows |
+| Publishing in a store's browser | Node option "Allow changes", off by default. Skills moved by the setting have it on |
+| Allowed/excluded actions | Decide which of eCan's tools it gets. "screenshot" turns vision off. 1.x's own page actions cannot be taken away; excluding one is refused |
+| Privacy strategies | Refused. No skill saved on the development PC uses one |
+| Cloud runs | Still 0.x: the cloud image has no 1.x |
+
+**Tested:** the real 1.x with a scripted model (`tests/unit/test_engine_v1_live.py`), and with two real models on a local
+copy of the export pages: both gave the right answer (deepseek-v4-flash 28 s, glm-5.1 47 s). No real store yet.
 
 ### Step 6: Remove 0.x
 Move what is left: listing bundles, MCP server, LLM adapters, browser managers, selenium helpers.
@@ -124,11 +130,10 @@ Move what is left: listing bundles, MCP server, LLM adapters, browser managers, 
 
 ## The failed 1.x export
 
-It ended after 26 steps and 198 s with a 413 and no file downloaded. A page command had timed out after 20 s
-during the attempt to open the export records.
-**Likely, not confirmed:** the button opens a new window that is held at start, which blocks the page, as in rule 4.
-**Test:** a local page with a `window.open` button, run through `store_window.py`, with and without a 0.x session
-connected to the same browser.
+It ended after 26 steps and 198 s with a 413 and no file downloaded, after a page command had timed out.
+**Cause, reproduced on a local page:** while a 0.x session is connected to the same browser, `window.open` from a
+1.x tab hangs that page and the new one stays blank. With no 0.x session, or with a `StoreBrowser`, it opens at once.
+So 1.x belongs in a store's browser only once that store's front desk is on its own session.
 
 ## Decisions
 

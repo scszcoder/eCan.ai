@@ -742,6 +742,8 @@
       "useThinkingDesc": "用于推理模型（如 Qwen3, DeepSeek-R1）",
       "useVision": "使用视觉功能",
       "useVisionDesc": "发送截图到 LLM，需要支持视觉的模型",
+      "allowChanges": "允许修改",
+      "allowChangesDesc": "在已登录的浏览器中，允许智能体提交、保存或发布；关闭时只查询",
       "flashMode": "闪电模式",
       "flashModeDesc": "跳过评估/思考以加快执行速度（针对多客户场景优化）",
       "maxSteps": "最大步数",
@@ -755,7 +757,7 @@
       "customShopPlaceholder": "输入自定义商店名称",
       "tools": {
         "browserUse": "browser-use",
-        "browserUse1": "browser-use 1.x（实验；店铺浏览器仅用于查询）",
+        "browserUse1": "browser-use 1.x（实验；店铺浏览器默认仅查询）",
         "crawl4ai": "crawl4ai",
         "browsebase": "browsebase"
       },

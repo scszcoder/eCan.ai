@@ -11746,6 +11746,7 @@ def build_browser_automation_node(config_metadata: dict, node_name: str, skill_n
 
     node_allowed_actions = _csv_setting("allowedActions")
     node_excluded_actions = _csv_setting("excludedActions")
+    node_allow_changes = str((inputs.get("allowChanges") or {}).get("content")).lower() == "true"
 
     # loopHistoryMode — controls how the browser-use sub-agent's history is handled
     # when the agent is reused across pend_event loop iterations (within the same task).
@@ -11955,7 +11956,12 @@ def build_browser_automation_node(config_metadata: dict, node_name: str, skill_n
     # symbol-substitution.  Mutable dict / list fields are passed by
     # reference (not copied), so cache mutations performed by helpers
     # persist across runs.
+    from agent.ec_skills.browser_node import engine_v1 as _v1
     from agent.ec_skills.browser_node.runner import RunContext as _RunContext
+    if _v1.moved_here(provider, skill_name, run_environment_setting, _event_monitor_configs):
+        logger.info(f"[BrowserAutomation] {skill_name}/{node_name} runs on browser-use 1.x ({_v1.SETTING})")
+        provider = _v1.ENGINE
+        node_allow_changes = True  # 0.x never held it back, and its author relied on that
     _run_ctx = _RunContext(
         # identity
         node_name=node_name, skill_name=skill_name, owner=owner, inputs=inputs,
@@ -11969,7 +11975,7 @@ def build_browser_automation_node(config_metadata: dict, node_name: str, skill_n
         node_escalation_models=node_escalation_models,
         node_escalate_after=node_escalate_after, node_escalation_vision=node_escalation_vision,
         node_allowed_actions=node_allowed_actions,
-        node_excluded_actions=node_excluded_actions,
+        node_excluded_actions=node_excluded_actions, node_allow_changes=node_allow_changes,
         node_profile=node_profile, node_headless=node_headless,
         node_keep_browser_alive=node_keep_browser_alive,
         node_max_steps=node_max_steps, node_timeout_seconds=node_timeout_seconds,

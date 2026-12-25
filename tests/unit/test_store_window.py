@@ -139,27 +139,34 @@ async def test_the_last_tab_of_the_store_browser_is_left_open():
 
 def store_ctx(**over):
     return SimpleNamespace(**{**dict(
-        node_name="n", browser_type_setting="fingerprint", browser_profile_id_setting="p1", node_headless=False,
-        node_use_vision=False, node_max_steps=5, node_timeout_seconds=None, node_model_name="m"), **over})
+        node_name="n", skill_name="s", owner="", browser_type_setting="fingerprint", browser_profile_id_setting="p1",
+        node_headless=False, node_use_vision=False, node_max_steps=5, node_timeout_seconds=None, node_model_name="m",
+        node_allowed_actions=None, node_excluded_actions=None, node_allow_changes=False), **over})
 
 
-async def test_the_node_works_through_the_filter_with_the_lookup_rules(monkeypatch):
-    from agent.ec_skills.browser_use_extension.fingerprint import fingerprint_browser
-    jobs = []
+async def test_the_node_works_through_the_filter_with_the_rules_for_a_store(monkeypatch):
+    from agent.ec_skills.browser_node import build_helpers, own_session
+    jobs, released = [], []
 
     async def run_job(job, llm, cancel=None):
         jobs.append(job)
         return {"status": "completed", "output": "ok", "partial": None, "error": None, "steps": 1, "seconds": 1,
                 "usage": {}, "trace": [], "workspace": ""}
 
+    async def release(session):
+        released.append(session)
+
     monkeypatch.setattr(engine_v1, "run_job", run_job)
     monkeypatch.setattr(engine_v1, "_llm_env", lambda model: {})
+    monkeypatch.setattr(own_session, "release", release)
     async with fake_browser() as b:
-        monkeypatch.setattr(fingerprint_browser, "profile_status", lambda p: {"running": p == "p1", "cdp_url": b.url})
+        async def acquired(mainwin, **kw):
+            return SimpleNamespace(port=int(b.url.rsplit(":", 1)[1]))
+        monkeypatch.setattr(build_helpers, "get_or_create_browser_session", acquired)
         assert (await engine_v1.run(store_ctx(), "find the order", {}))["done"]
-        assert jobs[0]["cdp_url"] != b.url
-        assert jobs[0]["task"].startswith(engine_v1.STORE_RULES) and jobs[0]["task"].endswith("find the order")
-        with pytest.raises(RuntimeError, match="not running"):
-            await engine_v1.run(store_ctx(browser_profile_id_setting="p2"), "x", {})
+        assert jobs[0]["cdp_url"] != b.url and "tools" not in jobs[0] and len(released) == 1
+        assert jobs[0]["task"] == engine_v1.STORE_RULES + "find the order"
+        await engine_v1.run(store_ctx(node_allow_changes=True), "list the product", {})
+        assert jobs[1]["task"] == engine_v1.CHANGE_RULES + "list the product"
         with pytest.raises(ValueError, match="needs a browser profile"):
             await engine_v1.run(store_ctx(browser_profile_id_setting=""), "x", {})

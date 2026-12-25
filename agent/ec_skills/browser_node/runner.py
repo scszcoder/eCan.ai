@@ -282,6 +282,8 @@ class RunContext:
     node_escalation_vision: bool = False
     # The node's tool: "browser-use-1" runs browser_node/engine_v1.py instead of 0.13.
     engine: str = "browser-use"
+    # On 1.x: the node may change things in a browser with logins, not just look them up.
+    node_allow_changes: bool = False
 
     # Phase 6.7 (2026-04-24) dropped 18 fields:
     #   * 9 helpers — now in browser_node/build_helpers.py
@@ -7715,7 +7717,8 @@ class BrowserRunSession:
                 return None
 
             if use_v1:
-                return await engine_v1.run(self.ctx, task, state, getattr(self, "shared_url", None))
+                return await engine_v1.run(self.ctx, task, state, getattr(self, "shared_url", None),
+                                           mainwin=mainwin, calling_agent_id=calling_agent_id)
 
             # Determine run mode (passive / cloud-agent / full-local).
             passive_enabled, cloud_agent_enabled = self._resolve_run_mode()

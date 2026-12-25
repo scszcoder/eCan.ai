@@ -711,6 +711,8 @@
       "useThinkingDesc": "For reasoning models like Qwen3, DeepSeek-R1",
       "useVision": "Use Vision",
       "useVisionDesc": "Send screenshots to LLM, requires vision-capable model",
+      "allowChanges": "Allow Changes",
+      "allowChangesDesc": "In a browser with logins, let the agent submit, save or publish. Off: it only looks things up",
       "flashMode": "Flash Mode",
       "flashModeDesc": "Skip evaluation/thinking for faster execution (optimized for multi-customer scenarios)",
       "maxSteps": "Max Steps",
@@ -724,7 +726,7 @@
       "customShopPlaceholder": "Enter custom shop name",
       "tools": {
         "browserUse": "browser-use",
-        "browserUse1": "browser-use 1.x (experimental; store browsers: look-ups only)",
+        "browserUse1": "browser-use 1.x (experimental; store browsers: look-ups unless changes are allowed)",
         "crawl4ai": "crawl4ai",
         "browsebase": "browsebase"
       },

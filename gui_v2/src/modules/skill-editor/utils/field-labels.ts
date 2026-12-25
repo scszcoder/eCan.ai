@@ -42,6 +42,7 @@ export function getCommonFieldLabel(key: string, t: TFunction): string {
     'modelName': t('nodes.browserAutomation.model'),
     'useThinking': t('nodes.browserAutomation.useThinking'),
     'useVision': t('nodes.browserAutomation.useVision'),
+    'allowChanges': t('nodes.browserAutomation.allowChanges'),
     'profile': t('nodes.browserAutomation.profile'),
     'flashMode': t('nodes.browserAutomation.flashMode'),
     'maxSteps': t('nodes.browserAutomation.maxSteps'),

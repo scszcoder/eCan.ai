@@ -13,6 +13,8 @@ job.json:
     cdp_url      address of a running browser to work in; omit for a fresh one
     vision       send screenshots to the model (default true)
     max_steps, timeout (seconds)
+    tools        eCan's own tools: [{name, description, schema}]
+    tools_url    where to call them: POST {tools_url}/{name} with the arguments, answered with {"text"}
 
 The model comes from the environment: CRAWLER_LLM_BASE (eCan's llm-proxy, ending in
 /v1), CRAWLER_LLM_KEY, CRAWLER_LLM_MODEL.
@@ -34,9 +36,10 @@ from pathlib import Path
 os.environ["ANONYMIZED_TELEMETRY"] = "false"  # read at import; also stops the model's problem reports
 
 import jsonschema  # noqa: E402
-from browser_use import Agent, Browser, ChatOpenAI  # noqa: E402
+from browser_use import Agent, Browser, ChatOpenAI, Tools  # noqa: E402
 
-JOB_KEYS = {"task", "schema", "workspace", "headless", "vision", "max_steps", "timeout", "cdp_url"}
+JOB_KEYS = {"task", "schema", "workspace", "headless", "vision", "max_steps", "timeout", "cdp_url",
+            "tools", "tools_url"}
 
 
 def env(name: str) -> str:
@@ -74,6 +77,26 @@ def check_answer(result: dict, schema: dict | None) -> dict:
     return result
 
 
+def ecan_tools(job: dict) -> Tools | None:
+    if not job.get("tools"):
+        return None
+    import httpx
+    from pydantic_ai import Tool
+
+    def proxy(name: str):
+        async def call(**args):
+            async with httpx.AsyncClient(timeout=None, trust_env=False) as http:  # no system proxy: it is on this PC
+                r = await http.post(f"{job['tools_url']}/{name}", json=args)
+                r.raise_for_status()
+                return r.json()["text"]
+        return call
+
+    tools = Tools()
+    tools.functions += [Tool.from_schema(proxy(t["name"]), t["name"], t["description"], t["schema"], sequential=True)
+                        for t in job["tools"]]
+    return tools
+
+
 async def crawl(job: dict) -> dict:
     unknown = set(job) - JOB_KEYS
     if unknown:
@@ -93,6 +116,7 @@ async def crawl(job: dict) -> dict:
         job["task"],
         llm=llm,
         browser=browser,
+        tools=ecan_tools(job),
         output_model_schema=schema,
         workspace=job["workspace"],
         mode="ultrafast",  # numbered page elements: bu.state(), bu.click(id), bu.type(id, text)

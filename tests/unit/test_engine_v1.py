@@ -32,7 +32,7 @@ json.dump(out, open(sys.argv[2], "w", encoding="utf-8"))
 
 
 def ctx(**over):
-    base = dict(node_name="n", browser_type_setting="new chromium", browser_profile_id_setting="",
+    base = dict(node_name="n", skill_name="s", owner="", node_allow_changes=False, browser_type_setting="new chromium", browser_profile_id_setting="",
                 user_data_dir_setting="", use_pc_chrome_setting=False, enable_stealth_setting=False,
                 enable_platform_profile_setting=False, event_monitor_configs=[], node_allowed_actions=None,
                 node_excluded_actions=None, privacy_strategy_setting="none", run_environment_setting="full_local",
@@ -57,13 +57,38 @@ def test_plain_node_is_supported():
 
 
 @pytest.mark.parametrize("over", [
-    {"browser_type_setting": "existing chrome"}, {"browser_profile_id_setting": "p1"}, {"user_data_dir_setting": "d"},
+    {"browser_type_setting": "multi-login"}, {"browser_profile_id_setting": "p1"}, {"user_data_dir_setting": "d"},
     {"use_pc_chrome_setting": True}, {"event_monitor_configs": ["m"]}, {"node_excluded_actions": ["click"]},
     {"privacy_strategy_setting": "mask"}, {"run_environment_setting": "full_cloud"},
 ])
 def test_what_it_cannot_honour_is_refused(over):
     with pytest.raises(ValueError, match="does not support"):
         engine_v1.check_supported(ctx(**over))
+
+
+def test_what_an_action_list_means_here():
+    engine_v1.check_supported(ctx(node_allowed_actions=["click"], node_excluded_actions=["screenshot", "bu_send_email"]))
+
+
+def test_the_setting_moves_named_skills_but_no_front_desk(monkeypatch):
+    here = lambda **k: engine_v1.moved_here(**{**dict(  # noqa: E731
+        tool="browser-use", skill_name="export", run_environment="full_local", monitors=[]), **k})
+    monkeypatch.delenv(engine_v1.SETTING, raising=False)
+    assert not here()
+    monkeypatch.setenv(engine_v1.SETTING, "listing, export")
+    assert here() and not here(skill_name="other")
+    monkeypatch.setenv(engine_v1.SETTING, "*")
+    assert here(skill_name="other") and not here(monitors=["m"]) and not here(run_environment="full_cloud")
+
+
+async def test_a_node_without_screenshots_sends_none(runner):
+    r = await engine_v1.run(ctx(node_use_vision=True, node_excluded_actions=["screenshot"]), "t", {})
+    assert json.loads(r["final"])["job"]["vision"] is False
+
+
+async def test_tools_on_a_tab_need_a_browser_of_ecans(runner):
+    with pytest.raises(ValueError, match="click_text"):
+        await engine_v1.run(ctx(), "use click_text", {})
 
 
 async def test_result_shape_and_child_environment(runner, monkeypatch):

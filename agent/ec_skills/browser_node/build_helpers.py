@@ -53,6 +53,7 @@ import os
 import re
 import threading
 import traceback
+import uuid
 from typing import Any
 
 from agent.ec_skills.store_browser import StoreBrowser
@@ -1069,12 +1070,15 @@ async def get_or_create_browser_session(
         node_name=ctx.node_name,
         skill_name=getattr(ctx, "skill_name", ""),
     )
+    from agent.ec_skills.browser_node import engine_v1 as _v1, own_session as _own
+    _use_v1 = getattr(ctx, "engine", "") == _v1.ENGINE
+    if _use_v1:  # a session of this one run: the scope may already have a front desk's or a 0.x one
+        browser_scope_key = f"1.x:{ctx.node_name}:{uuid.uuid4().hex}"
     isolate_scope = browser_scope_key.startswith("chat:")
     _cached_browser_session = cached_browser_sessions.get(browser_scope_key)
     _last_known_focus_target_id = last_known_focus_target_ids.get(browser_scope_key)
 
-    from agent.ec_skills.browser_node import own_session as _own
-    _use_own = _own.wanted(ctx)
+    _use_own = _use_v1 or _own.wanted(ctx)
     if _use_own and (_own_cached := await _own.cached(browser_scope_key)):
         cached_browser_sessions[browser_scope_key] = _own_cached
         note_session_owner(_own_cached, calling_agent_id)
@@ -1225,7 +1229,7 @@ async def get_or_create_browser_session(
         f"{_agent_id_base}:{ctx.node_name}:{browser_scope_key}"
         if isolate_scope else f"{_agent_id_base}:{ctx.node_name}"
     )
-    _connect_webdriver = str(ctx.browser_driver_setting or "").strip().lower() != "native"
+    _connect_webdriver = not _use_own and str(ctx.browser_driver_setting or "").strip().lower() != "native"
     logger.info(
         f"[BrowserAutomation] Browser attach plan: driver={ctx.browser_driver_setting} "
         f"connect_webdriver={_connect_webdriver} cdp_port={cdp_port}"

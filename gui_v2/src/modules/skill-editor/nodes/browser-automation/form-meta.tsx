@@ -937,6 +937,24 @@ export const FormRender = (_props: FormRenderProps<any>) => {
           </Field>
         </FormItem>
 
+        {/* browser-use 1.x in a browser with logins only looks things up unless this is on */}
+        <Field<string> name="inputsValues.tool.content">
+          {({ field: toolField }) => toolField.value !== 'browser-use-1' ? <></> : (
+            <FormItem name="allowChanges" label={getCommonFieldLabel('allowChanges', t)} type="boolean" vertical>
+              <Field<boolean> name="inputsValues.allowChanges.content">
+                {({ field }) => (
+                  <Checkbox
+                    checked={!!field.value}
+                    onChange={(e) => field.onChange((e.target as HTMLInputElement).checked)}
+                  >
+                    {t('nodes.browserAutomation.allowChangesDesc')}
+                  </Checkbox>
+                )}
+              </Field>
+            </FormItem>
+          )}
+        </Field>
+
         {/* Browser Profile selector */}
         <FormItem name="profile" label={getCommonFieldLabel('profile', t)} type="string" vertical>
           <Field<string> name="inputsValues.profile.content">
@@ -1968,6 +1986,7 @@ export const FormRender = (_props: FormRenderProps<any>) => {
               'modelName',
               'useThinking',
               'useVision',
+              'allowChanges',
               'profile',
               'flashMode',
               'maxSteps',

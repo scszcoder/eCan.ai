@@ -34,14 +34,17 @@ _DENIED_DOMAINS = {"Browser", "Storage", "SystemInfo", "Tracing"}
 
 
 class Targets:
-    """Which of the browser's tabs, frames and workers belong to the 1.x agent."""
+    """Which of the browser's tabs, frames and workers belong to the 1.x agent, and the one it is on."""
 
-    def __init__(self) -> None:
+    def __init__(self, whole_browser: bool = False) -> None:
+        """*whole_browser*: nothing is hidden or refused, for a browser without logins that matter."""
+        self.whole_browser = whole_browser
         self.own: set[str] = set()
+        self.used: dict[str, None] = {}  # attached targets, the last one commanded at the end
 
     def owns(self, info: dict) -> bool:
         """*info*: a CDP TargetInfo. What our tabs opened, or frames inside them, is ours too."""
-        if info.get("targetId") in self.own:
+        if self.whole_browser or info.get("targetId") in self.own:
             return True
         if info.get("openerId") in self.own or info.get("parentFrameId") in self.own:
             self.own.add(info["targetId"])
@@ -50,6 +53,8 @@ class Targets:
 
     def refusal(self, msg: dict) -> str:
         """Why *msg* from 1.x may not reach the browser, or ""."""
+        if self.whole_browser:
+            return ""
         method, params, session = msg.get("method", ""), msg.get("params") or {}, msg.get("sessionId")
         if method in _BROWSER or method == "Target.createTarget":
             return ""
@@ -77,6 +82,8 @@ async def _relay(client: Any, browser: Any, targets: Targets) -> None:
     """Pass messages both ways until either side closes."""
     asked: dict[int, str] = {}     # id -> method, for the answers that are filtered
     unseen: dict[str, dict] = {}   # tabs reported before we knew they were ours
+    attaching: dict[int, str] = {}  # id -> the target being attached
+    sessions: dict[str, str] = {}   # session -> its target
 
     async def outgoing() -> None:
         async for raw in client:
@@ -87,7 +94,12 @@ async def _relay(client: Any, browser: Any, targets: Targets) -> None:
                 await client.send_json({"id": msg.get("id"), "error": {"code": -32000, "message": why},
                                         **({"sessionId": msg["sessionId"]} if msg.get("sessionId") else {})})
                 continue
-            if method == "Target.createTarget":  # never a tab beside the chat page
+            if method == "Target.attachToTarget" and not msg.get("sessionId"):
+                attaching[msg["id"]] = (msg.get("params") or {}).get("targetId", "")
+            elif target := sessions.get(msg.get("sessionId")):
+                targets.used.pop(target, None)
+                targets.used[target] = None
+            if method == "Target.createTarget" and not targets.whole_browser:  # never a tab beside the chat page
                 msg["params"] = {"url": (msg.get("params") or {}).get("url", "about:blank"), "newWindow": True}
             if method in ("Target.createTarget", "Target.getTargets"):
                 asked[msg["id"]] = method
@@ -115,6 +127,8 @@ async def _relay(client: Any, browser: Any, targets: Targets) -> None:
                     targets.own.add(target)
                     if info := unseen.pop(target, None):
                         await client.send_json({"method": "Target.targetCreated", "params": {"targetInfo": info}})
+            elif (attached := attaching.pop(msg.get("id"), None)) and "result" in msg:
+                sessions[msg["result"]["sessionId"]] = attached
             await client.send_json(msg)
 
     tasks = [asyncio.create_task(outgoing()), asyncio.create_task(incoming())]
@@ -130,16 +144,15 @@ async def _relay(client: Any, browser: Any, targets: Targets) -> None:
 
 
 @asynccontextmanager
-async def open_window(browser_url: str) -> AsyncIterator[str]:
+async def open_window(browser_url: str, targets: Targets | None = None) -> AsyncIterator[str]:
     """The address 1.x may work at in the browser at *browser_url*. Its windows are closed at the end."""
+    targets = targets or Targets()
     path = f"/devtools/browser/{secrets.token_hex(16)}"
     async with aiohttp.ClientSession() as http:
         async with http.get(f"{browser_url}/json/version", timeout=aiohttp.ClientTimeout(total=5)) as r:
             version = await r.json(content_type=None)
         address = version["webSocketDebuggerUrl"]
         async with http.ws_connect(address, max_msg_size=0) as control:
-            targets = Targets()
-
             async def on_version(request: web.Request) -> web.Response:
                 return web.json_response({**version, "webSocketDebuggerUrl": f"ws://{request.host}{path}"})
 
@@ -162,7 +175,8 @@ async def open_window(browser_url: str) -> AsyncIterator[str]:
                 yield f"http://127.0.0.1:{server.addresses[0][1]}"
             finally:
                 await server.cleanup()
-                await _close_ours(control, targets)
+                if not targets.whole_browser:
+                    await _close_ours(control, targets)
 
 
 async def _close_ours(control: Any, targets: Targets) -> None:

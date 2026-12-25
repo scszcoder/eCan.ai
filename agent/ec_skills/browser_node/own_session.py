@@ -76,6 +76,16 @@ async def drop(session: StoreBrowser) -> None:
     await session.close()
 
 
+async def release(session: StoreBrowser) -> None:
+    """End a session nobody will come back to."""
+    scope = session._ecan_browser_scope_key
+    _sessions.pop(scope, None)
+    _bh.cached_browser_sessions.pop(scope, None)
+    for key in [k for k in _locks if k.startswith(f"{scope}|")]:
+        del _locks[key]
+    await session.close()
+
+
 async def show_store_page(session: StoreBrowser, state: Optional[dict]) -> None:
     """A front desk's browser that has only a blank tab opens the store's chat page in it."""
     from agent.ec_skills.browser_node import runner as _r
