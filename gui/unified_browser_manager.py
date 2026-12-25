@@ -895,6 +895,8 @@ class UnifiedBrowserManager:
                 pass
             from browser_use import Agent
             from browser_use.browser import BrowserProfile, BrowserSession
+            from agent.ec_skills.browser_use_extension.utf8_files_patch import install
+            install()
 
             cfg_phrase = product_phrase or "resistance loop band"
             task_text = f"""Navigate to Amazon and search a product.
@@ -953,6 +955,8 @@ class UnifiedBrowserManager:
 
         if self._browser_use_file_system is None:
             from browser_use.filesystem.file_system import FileSystem
+            from agent.ec_skills.browser_use_extension.utf8_files_patch import install
+            install()
             try:
                 if self._file_system_path:
                     self._browser_use_file_system = FileSystem(self._file_system_path)

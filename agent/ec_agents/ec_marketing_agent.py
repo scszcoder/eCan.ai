@@ -4,7 +4,6 @@ from agent.a2a.langgraph_agent.utils import SUPPORTED_CONTENT_TYPES, AgentCard
 from agent.a2a.langgraph_agent.utils import get_a2a_server_url
 from agent.ec_agents.create_agent_tasks import create_ec_marketing_chat_task, create_ec_marketing_work_task
 from utils.logger_helper import logger_helper as logger
-from agent.playwright import create_browser_use_llm
 
 import traceback
 
@@ -49,9 +48,7 @@ def set_up_ec_marketing_agent(mainwin):
             logger.error("Failed to create worker task for ec_marketing! Aborting setup.")
             return None
             
-        # Use mainwin's unified browser_use_llm instance (shared across all agents)
-        browser_use_llm = mainwin.browser_use_llm
-        marketer = EC_Agent(mainwin=mainwin, skill_llm=llm, llm=browser_use_llm, task="", card=agent_card, skills=[worker_skill, chatter_skill], tasks=[worker_task, chatter_task])
+        marketer = EC_Agent(mainwin=mainwin, skill_llm=llm, task="", card=agent_card, skills=[worker_skill, chatter_skill], tasks=[worker_task, chatter_task])
 
     except Exception as e:
         # Get the traceback information

@@ -4,7 +4,6 @@ from agent.a2a.langgraph_agent.utils import SUPPORTED_CONTENT_TYPES, AgentCard
 from agent.a2a.langgraph_agent.utils import get_a2a_server_url
 from agent.ec_agents.create_agent_tasks import create_ec_rpa_operator_chat_task, create_ec_rpa_operator_work_task
 from utils.logger_helper import logger_helper as logger
-from agent.playwright import create_browser_use_llm
 
 import traceback
 
@@ -48,13 +47,11 @@ def set_up_ec_rpa_operator_agent(mainwin):
         chatter_task = create_ec_rpa_operator_chat_task(mainwin)
         worker_task = create_ec_rpa_operator_work_task(mainwin)
 
-        # Use mainwin's unified browser_use_llm instance (shared across all agents)
-        browser_use_llm = mainwin.browser_use_llm
 
         # 过滤掉 None 值的任务列表
         valid_tasks = [task for task in [worker_task, chatter_task] if task is not None]
 
-        operator = EC_Agent(mainwin=mainwin, skill_llm=llm, llm=browser_use_llm, task="", card=agent_card, skills=valid_skills, tasks=valid_tasks)
+        operator = EC_Agent(mainwin=mainwin, skill_llm=llm, task="", card=agent_card, skills=valid_skills, tasks=valid_tasks)
 
     except Exception as e:
         # Get the traceback information

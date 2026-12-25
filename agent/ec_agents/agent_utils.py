@@ -26,7 +26,6 @@ from utils.logger_helper import logger_helper as logger
 from agent.a2a.langgraph_agent.utils import get_a2a_server_url
 from a2a.types import AgentCapabilities
 import json
-from agent.playwright import create_browser_use_llm
 
 
 
@@ -459,10 +458,8 @@ def gen_agent_from_cloud_data(mainwin, ajs):
         )
         logger.info("agent card created:", agent_card.name, agent_card.url)
 
-        # Use mainwin's unified browser_use_llm instance (shared across all agents)
-        browser_use_llm = mainwin.browser_use_llm or _session_proxy_browser_llm()
 
-        new_agent = EC_Agent(mainwin=mainwin, skill_llm=llm, llm=browser_use_llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
+        new_agent = EC_Agent(mainwin=mainwin, skill_llm=llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
         return new_agent
     except Exception as e:
         traceback_info = traceback.extract_tb(e.__traceback__)
@@ -473,29 +470,6 @@ def gen_agent_from_cloud_data(mainwin, ajs):
             ex_stat = "ErrorNewAgent: traceback information not available:" + str(e)
         # log3(ex_stat)
         logger.error(ex_stat)
-        return None
-
-
-def _session_proxy_browser_llm():
-    """A browser-use chat model on the llm-proxy (session token), or None."""
-    try:
-        from agent.ec_skills.build_node import _get_proxy_config
-        proxy = _get_proxy_config()
-        if not proxy or not proxy.get("endpoint"):
-            return None
-        from agent.ec_skills.browser_use_extension.lambda_proxy_llm import ChatLambdaProxy
-        logger.warning("[gen_new_agent] no local browser-use LLM; using the llm-proxy for the agent")
-        llm = ChatLambdaProxy(
-            provider_name="openai",
-            model="gpt-4o-mini",
-            user_id=proxy.get("user_id", ""),
-            lambda_endpoint=proxy["endpoint"],
-            auth_token=proxy.get("auth_token", ""),
-        )
-        llm._token_refresh_fn = lambda: (_get_proxy_config() or {}).get("auth_token", "")
-        return llm
-    except Exception as e:
-        logger.warning(f"[gen_new_agent] llm-proxy fallback unavailable: {e}")
         return None
 
 
@@ -534,10 +508,8 @@ def gen_new_agent(mainwin, ajs):
         )
         logger.info("agent card created:", agent_card.name, agent_card.url)
 
-        # Use mainwin's unified browser_use_llm instance (shared across all agents)
-        browser_use_llm = mainwin.browser_use_llm or _session_proxy_browser_llm()
 
-        new_agent = EC_Agent(mainwin=mainwin, skill_llm=llm, llm=browser_use_llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
+        new_agent = EC_Agent(mainwin=mainwin, skill_llm=llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
         # Keep the machine pin: to_dict() reads it back, and the startup merge
         # lets the cloud dict overwrite the local row -- without this every
         # restart reset the pin to None and the agent started on every host.
@@ -755,10 +727,8 @@ def gen_agent_skill_from_cloud_data(mainwin, askjs):
         )
         logger.info("agent card created:", agent_card.name, agent_card.url)
 
-        # Use mainwin's unified browser_use_llm instance (shared across all agents)
-        browser_use_llm = mainwin.browser_use_llm or _session_proxy_browser_llm()
 
-        new_agent = EC_Agent(mainwin=mainwin, skill_llm=llm, llm=browser_use_llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
+        new_agent = EC_Agent(mainwin=mainwin, skill_llm=llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
         return new_agent
     except Exception as e:
         traceback_info = traceback.extract_tb(e.__traceback__)
@@ -985,9 +955,7 @@ def gen_agent_tools_from_cloud_data(mainwin, taskjs):
             skills=agent_skills,
         )
         logger.info("agent card created:", agent_card.name, agent_card.url)
-        # Use mainwin's unified browser_use_llm instance (shared across all agents)
-        browser_use_llm = mainwin.browser_use_llm or _session_proxy_browser_llm()
-        new_agent = EC_Agent(mainwin=mainwin, skill_llm=llm, llm=browser_use_llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
+        new_agent = EC_Agent(mainwin=mainwin, skill_llm=llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
         return new_agent
     except Exception as e:
         traceback_info = traceback.extract_tb(e.__traceback__)
@@ -1177,9 +1145,7 @@ def gen_agent_tasks_from_cloud_data(mainwin, taskjs):
             skills=agent_skills,
         )
         logger.info("agent card created:", agent_card.name, agent_card.url)
-        # Use mainwin's unified browser_use_llm instance (shared across all agents)
-        browser_use_llm = mainwin.browser_use_llm or _session_proxy_browser_llm()
-        new_agent = EC_Agent(mainwin=mainwin, skill_llm=llm, llm=browser_use_llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
+        new_agent = EC_Agent(mainwin=mainwin, skill_llm=llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
         return new_agent
     except Exception as e:
         traceback_info = traceback.extract_tb(e.__traceback__)
@@ -1351,9 +1317,7 @@ def gen_knowledge_from_cloud_data(mainwin, kjs):
             skills=agent_skills,
         )
         logger.info("agent card created:", agent_card.name, agent_card.url)
-        # Use mainwin's unified browser_use_llm instance (shared across all agents)
-        browser_use_llm = mainwin.browser_use_llm or _session_proxy_browser_llm()
-        new_agent = EC_Agent(mainwin=mainwin, skill_llm=llm, llm=browser_use_llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
+        new_agent = EC_Agent(mainwin=mainwin, skill_llm=llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
         return new_agent
     except Exception as e:
         traceback_info = traceback.extract_tb(e.__traceback__)
@@ -1399,10 +1363,7 @@ def gen_new_knowledge(mainwin, kjs):
             skills=agent_skills,
         )
         logger.info("knowledge created:", agent_card.name, agent_card.url)
-        # Use unified function to create browser_use LLM from mainwin configuration (no fallback)
-        from agent.ec_skills.llm_utils.llm_utils import create_browser_use_llm
-        browser_use_llm = create_browser_use_llm(mainwin=mainwin, skip_playwright_check=True) or _session_proxy_browser_llm()
-        new_knowledge =EC_Agent(mainwin=mainwin, skill_llm=llm, llm=browser_use_llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
+        new_knowledge =EC_Agent(mainwin=mainwin, skill_llm=llm, task="", card=agent_card, skills=agent_skills, tasks=agent_tasks)
         return new_knowledge
     except Exception as e:
         traceback_info = traceback.extract_tb(e.__traceback__)

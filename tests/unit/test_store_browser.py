@@ -109,6 +109,20 @@ async def test_focus_moves_only_when_asked(session):
     assert await js(session, "1 + 1") == 2
 
 
+async def test_going_to_an_address_as_the_listing_tools_do(own):
+    session = own
+    before = session.agent_focus_target_id
+    await session.navigate_to(PAGE.format("opened"), new_tab=True)
+    assert session.agent_focus_target_id != before
+    assert "opened" in await session.get_current_page_url()
+    async with asyncio.timeout(10):
+        while await js(session, "document.title") != "opened":
+            await asyncio.sleep(0.05)
+    await session.navigate_to(PAGE.format("again"))
+    await until(lambda: "again" in session.session_manager.get_target(session.agent_focus_target_id).url)
+    await close_tab(session, session.agent_focus_target_id)
+
+
 async def test_unknown_tab_is_an_error(session):
     with pytest.raises(ValueError):
         await session.get_or_create_cdp_session(target_id="nope", focus=False)

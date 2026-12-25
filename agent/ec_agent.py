@@ -97,11 +97,9 @@ class EC_Agent:
 		avatar: Optional[Dict] = None,
         cloud_based: Optional[bool] = False,
 		*,
-		llm=None,  # the browser nodes' default model
 		task: str = "",  # unused: agents were browser-use Agents, which required one
 	):
 		self.id = uuid7str()  # of this object; the agent's own id is card.id
-		self.llm = llm
 		# Core components
 		self.tasks = tasks if tasks is not None else []  # Ensure tasks is never None
 		self.skill_llm = skill_llm
@@ -325,9 +323,6 @@ class EC_Agent:
 
 	def set_skill_llm(self, llm):
 		self.skill_llm = llm
-
-	def set_llm(self, llm):
-		self.llm = llm
 
 	def get_card(self):
 		return self.card

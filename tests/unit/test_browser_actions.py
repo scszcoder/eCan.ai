@@ -64,3 +64,17 @@ def test_every_action_the_old_controller_had():
     c = ba.bu0_controller()
     assert names <= set(c.registry.registry.actions)
     c.registry.create_action_model().model_json_schema()
+
+
+async def test_bu0_agent_files_are_utf8(tmp_path, monkeypatch):
+    """A Chinese Windows writes GBK unless told otherwise, and fails on emoji."""
+    from pathlib import Path
+    from agent.ec_skills.browser_use_extension.browser_actions import bu0_controller
+    bu0_controller()
+    from browser_use.filesystem.file_system import MarkdownFile
+    real = Path.write_text
+    monkeypatch.setattr(Path, "write_text", lambda self, text, encoding=None: real(self, text, encoding=encoding or "gbk"))
+    file = MarkdownFile(name="note", content="\U0001f339 \u4f60\u597d")
+    file.sync_to_disk_sync(tmp_path)
+    assert (tmp_path / "note.md").read_text(encoding="utf-8") == file.content
+    await file.sync_to_disk(tmp_path)

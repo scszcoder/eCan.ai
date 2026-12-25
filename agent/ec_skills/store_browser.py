@@ -128,6 +128,17 @@ class StoreBrowser:
         tab = await self.get_or_create_cdp_session(target_id, focus=False)
         await self._on_own_loop(self._send(tab.cdp_client, "Page.navigate", {"url": url}, tab.session_id))
 
+    async def navigate_to(self, url: str, new_tab: bool = False) -> None:
+        """Load *url* in the current tab, or in a new one that becomes the current tab."""
+        if new_tab:
+            await self.get_or_create_cdp_session(await self.open_tab(url))
+        else:
+            await self.navigate(self.agent_focus_target_id, url)
+
+    async def get_current_page_url(self) -> str:
+        tab = self._tabs.get(self.agent_focus_target_id)
+        return tab.url if tab else ""
+
     async def _on_own_loop(self, work: Coroutine) -> Any:
         if asyncio.get_running_loop() is self._loop:
             return await work

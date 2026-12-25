@@ -478,7 +478,8 @@ class MemoryMonitor:
         self._last_refchain_ts = now
         try:
             from pydantic._internal._model_construction import ModelMetaclass
-            from browser_use import Agent as _BUAgent
+            # None made if browser-use was never loaded; don't load it to find out.
+            _BUAgent = getattr(sys.modules.get("browser_use.agent.service"), "Agent", ())
             from agent.ec_skills.browser_node import build_helpers as _bh
             t0 = time.time()
             objs = gc.get_objects()
@@ -486,10 +487,7 @@ class MemoryMonitor:
             # weakref.proxy raises ReferenceError.
             agents = [o for o in objs if issubclass(type(o), _BUAgent)]
             cached_ids = {id(a) for a in _bh.cached_bu_agents.values()}
-            # EC_Agent subclasses browser-use's Agent but is a long-lived
-            # app agent (MainWindow.agents), not a per-run one.
-            from agent.ec_agent import EC_Agent
-            zombies = [a for a in agents if id(a) not in cached_ids and not isinstance(a, EC_Agent)]
+            zombies = [a for a in agents if id(a) not in cached_ids]
             by_mod: Dict[str, int] = {}
             action_cls = None
             for o in objs:

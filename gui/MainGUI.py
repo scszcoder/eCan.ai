@@ -876,7 +876,7 @@ class MainWindow:
             logger.debug(f"[MainWindow] Vehicle metrics error traceback: {traceback.format_exc()}")
 
     def _fallback_to_session_llm_proxy(self):
-        """Fill a missing self.llm / self.browser_use_llm from the llm-proxy,
+        """Fill a missing self.llm from the llm-proxy,
         authenticated with the login session (no provider API key needed)."""
         try:
             endpoint = (self.config_manager.general_settings.lambda_proxy_endpoint or "").strip()
@@ -894,14 +894,6 @@ class MainWindow:
                     token_refresh_fn=lambda: self.get_auth_token() or "",
                 )
                 logger.warning(f"[MainWindow] No local LLM key for the default provider; using the llm-proxy ({endpoint})")
-            if not self.browser_use_llm:
-                from agent.ec_skills.browser_use_extension.lambda_proxy_llm import ChatLambdaProxy
-                self.browser_use_llm = ChatLambdaProxy(
-                    provider_name="openai", model="gpt-4o-mini", user_id=user_id,
-                    lambda_endpoint=endpoint, auth_token=token,
-                )
-                self.browser_use_llm._token_refresh_fn = lambda: self.get_auth_token() or ""
-                logger.warning("[MainWindow] Browser-use LLM from the llm-proxy (session token)")
         except Exception as e:
             logger.warning(f"[MainWindow] llm-proxy fallback failed: {e}")
 
@@ -929,7 +921,7 @@ class MainWindow:
 
     def update_all_llms(self, reason="unknown"):
         """
-        Update mainwin.llm, mainwin.browser_use_llm and all agents' LLMs (skill_llm and browser_use LLM).
+        Update mainwin.llm and all agents' skill_llm. Browser nodes make their own model at each run.
         
         This method should be called when:
         - LLM provider is changed
@@ -941,7 +933,7 @@ class MainWindow:
         """
         try:
             logger.info(f"[MainWindow] ðŸ”„ Updating all LLMs - Reason: {reason}")
-            from agent.ec_skills.llm_utils.llm_utils import pick_llm, pick_browser_use_llm
+            from agent.ec_skills.llm_utils.llm_utils import pick_llm
             
             # Recreate mainwin.llm
             # Important: Use allow_fallback=False to prevent overriding user's provider selection
@@ -961,19 +953,7 @@ class MainWindow:
             self.llm = new_llm
             logger.info(f"[MainWindow] Cloud LLM LLM recreated successfully - {old_llm_type} â†’ {new_llm_type}")
             
-            # Recreate browser_use LLM with new configuration using pick_browser_use_llm
-            old_browser_llm_type = type(self.browser_use_llm).__name__ if hasattr(self, 'browser_use_llm') and self.browser_use_llm else "None"
-            new_browser_use_llm = pick_browser_use_llm(mainwin=self)
-            
-            if new_browser_use_llm:
-                self.browser_use_llm = new_browser_use_llm
-                new_browser_llm_type = type(new_browser_use_llm).__name__
-                logger.info(f"[MainWindow] Cloud LLM Browser-use LLM recreated successfully - {old_browser_llm_type} â†’ {new_browser_llm_type}")
-            else:
-                logger.warning("[MainWindow]  Failed to recreate browser-use LLM")
-                self.browser_use_llm = None
-            
-            # Update all agents' skill_llm and llm (browser_use)
+            # Update all agents' skill_llm
             updated_agents = 0
             for agent in self.agents:
                 # Update skill_llm
@@ -981,11 +961,6 @@ class MainWindow:
                     agent.set_skill_llm(self.llm)
                     updated_agents += 1
                     logger.debug(f"[MainWindow] Updated skill_llm for agent: {agent.card.name}")
-                
-                # Update agent.llm (browser_use LLM) - use unified mainwin.browser_use_llm
-                if self.browser_use_llm and hasattr(agent, 'llm'):
-                    agent.llm = self.browser_use_llm
-                    logger.debug(f"[MainWindow] Updated browser-use LLM for agent: {agent.card.name}")
             
             logger.info(f"[MainWindow] Cloud LLM Updated LLMs for {updated_agents} agents")
             return True
@@ -2145,7 +2120,7 @@ class MainWindow:
         
         # Initialize LLM with proper error handling
         try:
-            from agent.ec_skills.llm_utils.llm_utils import pick_llm, pick_browser_use_llm
+            from agent.ec_skills.llm_utils.llm_utils import pick_llm
             self.llm = pick_llm(
                 self.config_manager.general_settings.default_llm,
                 self.config_manager.llm_manager.get_all_providers(),
@@ -2164,24 +2139,16 @@ class MainWindow:
             else:
                 logger.warning(f"[MainWindow]  LLM initialization failed - LLM is None")
             
-            # Initialize browser_use LLM (unified instance for all agents)
-            self.browser_use_llm = pick_browser_use_llm(mainwin=self)
-            if self.browser_use_llm:
-                logger.info(f"[MainWindow] Cloud LLM Browser-use LLM initialized successfully - Type: {type(self.browser_use_llm).__name__}")
-            else:
-                logger.warning(f"[MainWindow]  Browser-use LLM initialization failed - browser_use_llm is None")
-
             # No local key for the default provider (e.g. 'ecanai' before key
             # onboarding): use the llm-proxy on the login session instead of
             # running with no LLM — which skipped every skill build and dropped
             # every agent on a fresh platoon machine (2026-10-09).
-            if not self.llm or not self.browser_use_llm:
+            if not self.llm:
                 self._fallback_to_session_llm_proxy()
 
         except Exception as e:
             logger.error(f"[MainWindow] Failed to initialize LLM: {e}")
             self.llm = None
-            self.browser_use_llm = None
 
         # Initialize agent-related components
         self.agents = []

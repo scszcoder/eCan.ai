@@ -194,8 +194,7 @@ def test_method_service_given_a_callable_is_passed_through():
 def test_top_ten_services_are_all_expressible():
     """The ~270-of-380-call-site set."""
     top = ["llm", "agent_skills", "agents", "user", "config_manager",
-           "agent_tasks", "mcp_client", "getWanApiEndpoint", "get_auth_token",
-           "browser_use_llm"]
+           "agent_tasks", "mcp_client", "getWanApiEndpoint", "get_auth_token"]
     ctx = HeadlessAppContext(services={n: f"<{n}>" for n in top})
     for name in top:
         got = getattr(ctx, name)

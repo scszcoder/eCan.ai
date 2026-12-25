@@ -11,7 +11,7 @@ Built to a verified inventory of the runtime surface (``agent/ec_skills/**``,
 guess. Ten services carry roughly 270 of ~380 call sites::
 
     llm  agent_skills  agents  user  config_manager  agent_tasks
-    mcp_client  getWanApiEndpoint()  get_auth_token()  browser_use_llm
+    mcp_client  getWanApiEndpoint()  get_auth_token()
 
 Three classes of service, three behaviours:
 
@@ -60,7 +60,7 @@ DESKTOP_ONLY_SERVICES: Set[str] = {
 # The plain services a headless runtime is expected to provide. Listed so an
 # incomplete context can be reported up front instead of one failure at a time.
 EXPECTED_SERVICES: Set[str] = {
-    "llm", "browser_use_llm", "mcp_client", "config_manager", "agents",
+    "llm", "mcp_client", "config_manager", "agents",
     "agent_skills", "agent_tasks", "user", "session", "db_chat_service",
     "ec_db_mgr", "my_ecb_data_homepath",
     "getWanApiEndpoint", "get_auth_token", "getAcctSiteID",

@@ -100,8 +100,8 @@ class WorkerContext:
         # ── auth, read from the session the parent already persisted ──
         self.auth_manager = self._build_auth_manager()
 
-        # ── LLMs, built the same way MainGUI builds them ──
-        self.llm, self.browser_use_llm = self._build_llms()
+        # ── LLM, built the same way MainGUI builds them ──
+        self.llm = self._build_llm()
 
     # ── auth ─────────────────────────────────────────────────────────
     def _build_auth_manager(self) -> Any:
@@ -137,23 +137,19 @@ class WorkerContext:
             return None
 
     # ── LLM ──────────────────────────────────────────────────────────
-    def _build_llms(self):
+    def _build_llm(self):
         try:
-            from agent.ec_skills.llm_utils.llm_utils import pick_llm, pick_browser_use_llm
+            from agent.ec_skills.llm_utils.llm_utils import pick_llm
             llm = pick_llm(
                 self.config_manager.general_settings.default_llm,
                 self.config_manager.llm_manager.get_all_providers(),
                 self.config_manager,
             )
-            browser_llm = pick_browser_use_llm(mainwin=self)
-            logger.info(
-                f"[WorkerContext] LLM={type(llm).__name__ if llm else None} "
-                f"browser_use_llm={type(browser_llm).__name__ if browser_llm else None}"
-            )
-            return llm, browser_llm
+            logger.info(f"[WorkerContext] LLM={type(llm).__name__ if llm else None}")
+            return llm
         except Exception as exc:
             logger.error(f"[WorkerContext] LLM initialisation failed: {exc}")
-            return None, None
+            return None
 
     # ── small accessors the agent path uses ──────────────────────────
     def get_local_server_port(self) -> str:

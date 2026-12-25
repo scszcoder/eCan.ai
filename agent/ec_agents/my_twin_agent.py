@@ -5,7 +5,6 @@ from agent.a2a.langgraph_agent.utils import get_a2a_server_url
 import traceback
 import typing
 from utils.logger_helper import logger_helper as logger
-from agent.playwright import create_browser_use_llm
 # DEPRECATED: My Twin Agent related code - kept for reference, will be removed later
 # from agent.ec_agents.create_agent_tasks import create_my_twin_chat_task
 if typing.TYPE_CHECKING:
@@ -49,13 +48,10 @@ def set_up_my_twin_agent(mainwin: 'MainWindow'):
         # chat_task = create_my_twin_chat_task(mainwin)
         chat_task = None
 
-        # Use mainwin's unified browser_use_llm instance (shared across all agents)
-        browser_use_llm = mainwin.browser_use_llm
 
         helper = EC_Agent(
             mainwin=mainwin,
             skill_llm=llm,
-            llm=browser_use_llm,
             task="",
             card=agent_card,
             skills=[chatter_skill],

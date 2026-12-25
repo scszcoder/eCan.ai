@@ -4,7 +4,6 @@ from agent.a2a.langgraph_agent.utils import SUPPORTED_CONTENT_TYPES, AgentCard
 from agent.a2a.langgraph_agent.utils import get_a2a_server_url
 from agent.ec_agents.create_agent_tasks import create_ec_helper_chat_task, create_ec_helper_work_task
 from utils.logger_helper import logger_helper as logger
-from agent.playwright import create_browser_use_llm
 
 import traceback
 
@@ -51,13 +50,11 @@ def set_up_ec_helper_agent(mainwin):
             )
             return None
             
-        # Use mainwin's unified browser_use_llm instance (shared across all agents)
-        browser_use_llm = mainwin.browser_use_llm
 
         # 尝试创建 EC_Agent，如果失败则使用备用方案
         try:
             helper = EC_Agent(
-                mainwin=mainwin, skill_llm=llm, llm=browser_use_llm, task="",
+                mainwin=mainwin, skill_llm=llm, task="",
                 card=agent_card, skills=valid_skills, tasks=valid_tasks
             )
         except RuntimeError as re:

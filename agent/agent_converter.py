@@ -18,25 +18,6 @@ from agent.a2a.langgraph_agent.utils import AgentCard, SUPPORTED_CONTENT_TYPES, 
 from utils.logger_helper import logger_helper as logger
 from agent.db.services.db_avatar_service import DBAvatarService
 
-# Short-TTL cache for the browser_use LLM client used during DB→EC_Agent
-# conversion: within a batch every agent gets the identical default-config
-# client, and each construction costs ~1s+ (settings parse + adapter setup).
-_BROWSER_LLM_CACHE: Dict[str, Any] = {"at": 0.0, "llm": None}
-_BROWSER_LLM_CACHE_TTL_S = 60.0
-
-
-def _get_cached_browser_use_llm(main_window):
-    import time
-    now = time.time()
-    if _BROWSER_LLM_CACHE["llm"] is not None and (now - _BROWSER_LLM_CACHE["at"]) < _BROWSER_LLM_CACHE_TTL_S:
-        return _BROWSER_LLM_CACHE["llm"]
-    from agent.ec_skills.llm_utils.llm_utils import create_browser_use_llm
-    llm = create_browser_use_llm(mainwin=main_window, skip_playwright_check=True)
-    if llm:
-        _BROWSER_LLM_CACHE["at"] = now
-        _BROWSER_LLM_CACHE["llm"] = llm
-    return llm
-
 if TYPE_CHECKING:
     from gui.MainGUI import MainWindow
 
@@ -1003,20 +984,6 @@ def _convert_agent_dict_to_ec_agent(
         elif not isinstance(extra_data, dict):
             extra_data = {}
         
-        # Create browser_use compatible LLM from main_window configuration (no
-        # fallback). Cached with a short TTL: constructing this client costs
-        # ~1s+ and every agent in a batch uses the identical default config —
-        # a 9-agent get_all_org_agents took 13s per the v0.9.95r customer log
-        # (the user closed the app 1s after the response finally arrived).
-        browser_use_llm = _get_cached_browser_use_llm(main_window)
-        if not browser_use_llm:
-            # Key-less install whose provider is the llm-proxy ('ecanai'):
-            # use the proxy on the session token (same as gen_new_agent).
-            from agent.ec_agents.agent_utils import _session_proxy_browser_llm
-            browser_use_llm = _session_proxy_browser_llm()
-        if not browser_use_llm:
-            logger.warning("[AgentConverter] no model for browser nodes that name none; set an LLM provider key in Settings")
-        
         avatar = agent_data.get('avatar') or DBAvatarService.generate_default_avatar(agent_data.get('id'))
         
         # Extract relationship data from agent_data
@@ -1069,7 +1036,6 @@ def _convert_agent_dict_to_ec_agent(
         ec_agent = EC_Agent(
             mainwin=main_window,
             skill_llm=main_window_llm,
-            llm=browser_use_llm or main_window_llm,
             task="",  # Required by parent Agent class
             tasks=[],  # Will be set after validation and conversion
             skills=[],  # Will be set after validation and conversion

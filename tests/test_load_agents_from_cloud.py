@@ -69,7 +69,6 @@ class _MainWin:
 
     def __init__(self, skills=None, tasks=None):
         self.llm = object()
-        self.browser_use_llm = object()
         self.agent_skills = skills if skills is not None else []
         self.agent_tasks = tasks if tasks is not None else []
         self.agents = []

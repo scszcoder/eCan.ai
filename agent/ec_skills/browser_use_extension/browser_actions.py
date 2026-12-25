@@ -127,6 +127,8 @@ def bu0_controller() -> Any:
     from agent.ec_skills.browser_use_extension import extension_tools_service  # noqa: F401 -- declares the actions
 
     if not _bu0:
+        from agent.ec_skills.browser_use_extension.utf8_files_patch import install
+        install()
         _bu0.append((Controller(), {}))
     controller, added = _bu0[0]
 
