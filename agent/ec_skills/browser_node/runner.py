@@ -7120,7 +7120,6 @@ class BrowserRunSession:
         from agent.ec_skills.browser_node.runner import (
             update_browser_session_cache as _update_session_cache,
             register_agent_for_extension_tools as _register_agent,
-            start_event_monitors_for_agent as _start_monitors,
         )
         _update_session_cache(
             agent,
@@ -7160,8 +7159,15 @@ class BrowserRunSession:
         )
         _patch_dispatch_shutdown(agent)
 
+        await self._start_monitoring(agent=agent, browser_scope_key=browser_scope_key)
+
+        return browser_scope_key, last_known_focus_target_id
+
+    async def _start_monitoring(self, *, agent, browser_scope_key: str) -> None:
+        """Start the node's event monitors on the agent's session, and the watchdog that rebuilds them."""
+        keep_browser_alive = bool(self.ctx.node_keep_browser_alive or self.ctx.event_monitor_configs)
         # Auto-start event monitors on the agent's browser session.
-        active_monitors = await _start_monitors(
+        active_monitors = await start_event_monitors_for_agent(
             agent,
             event_monitor_configs=self.ctx.event_monitor_configs,
             calling_agent_id=self.calling_agent_id,
@@ -7192,8 +7198,6 @@ class BrowserRunSession:
             except Exception as exc:
                 logger.warning(f"[BrowserAutomation] browser watchdog not armed: {exc}")
 
-        return browser_scope_key, last_known_focus_target_id
-
     async def rebuild_monitored_browser(self) -> bool:
         """Re-establish a monitored run's browser after it died.
 
@@ -7220,6 +7224,11 @@ class BrowserRunSession:
         )
         if early is not None:
             return False
+        from agent.ec_skills.browser_node import own_session
+        if own_session.wanted(self.ctx):
+            desk = await own_session.set_up(self, asg_ctx.browser_scope_key)
+            active = getattr(desk.browser_session, "_ecan_event_monitors", None)
+            return bool(active and getattr(active, "monitors", None))
         AgentClass = self._resolve_agent_class()
         llm, controller, agent_kwargs = self._build_local_llm_and_kwargs(
             browser_scope_key=asg_ctx.browser_scope_key,
@@ -7717,6 +7726,10 @@ class BrowserRunSession:
 
             # Determine run mode (passive / cloud-agent / full-local).
             passive_enabled, cloud_agent_enabled = self._resolve_run_mode()
+
+            from agent.ec_skills.browser_node import own_session
+            if own_session.wanted(self.ctx):
+                return await own_session.run(self, _browser_scope_key, _evt_type)
 
             # PASSIVE LOCAL MODE: cloud-driven MCP fast-path.
             if passive_enabled:

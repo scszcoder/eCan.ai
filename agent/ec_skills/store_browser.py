@@ -44,6 +44,8 @@ class StoreBrowser:
     def __init__(self, address: str) -> None:
         """*address*: the browser's debugging address, http://host:port or its ws:// form."""
         self._http = f"http://{urlsplit(address).netloc}"
+        self.port = urlsplit(address).port
+        self.id = f"store_{self.port}_{id(self):x}"
         self.cdp_url = address            # the browser's ws:// address once connected
         self.agent_focus_target_id = ""   # the tab used when none is named
         self._cdp_client_root: Optional[CDPClient] = None  # None while not connected
@@ -64,6 +66,19 @@ class StoreBrowser:
     def session_manager(self) -> Optional["StoreBrowser"]:
         """The list of tabs, or None while not connected."""
         return self if self._cdp_client_root else None
+
+    @property
+    def closed(self) -> bool:
+        """Closed by us, or never started. A lost connection does not count: it comes back."""
+        return self._closed
+
+    async def wait_connected(self, timeout: float) -> bool:
+        deadline = asyncio.get_running_loop().time() + timeout
+        while self._cdp_client_root is None:
+            if self._closed or asyncio.get_running_loop().time() > deadline:
+                return False
+            await asyncio.sleep(0.1)
+        return True
 
     def get_all_targets(self) -> dict[str, Tab]:
         return dict(self._tabs)
@@ -107,6 +122,11 @@ class StoreBrowser:
     async def open_tab(self, url: str) -> str:
         """Open *url* in a new tab, behind the current one. Returns its target id."""
         return await self._on_own_loop(self._open_tab(url))
+
+    async def navigate(self, target_id: str, url: str) -> None:
+        """Load *url* in a tab that is open."""
+        tab = await self.get_or_create_cdp_session(target_id, focus=False)
+        await self._on_own_loop(self._send(tab.cdp_client, "Page.navigate", {"url": url}, tab.session_id))
 
     async def _on_own_loop(self, work: Coroutine) -> Any:
         if asyncio.get_running_loop() is self._loop:

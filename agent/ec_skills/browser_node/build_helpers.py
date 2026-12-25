@@ -54,6 +54,7 @@ import threading
 import traceback
 from typing import Any
 
+from agent.ec_skills.store_browser import StoreBrowser
 from utils.logger_helper import logger_helper as logger
 
 from agent.ec_skills.build_node import (
@@ -756,6 +757,8 @@ def cleanup_stale_browser_sessions() -> None:
     with _lock:
         stale_keys = []
         for scope_key, session in cached_browser_sessions.items():
+            if isinstance(session, StoreBrowser):
+                continue  # restores a lost connection itself
             try:
                 cdp_client = getattr(session, '_cdp_client_root', None) or getattr(session, 'cdp_client_root', None)
                 if cdp_client:
@@ -1069,8 +1072,16 @@ async def get_or_create_browser_session(
     _cached_browser_session = cached_browser_sessions.get(browser_scope_key)
     _last_known_focus_target_id = last_known_focus_target_ids.get(browser_scope_key)
 
+    from agent.ec_skills.browser_node import own_session as _own
+    _use_own = _own.wanted(ctx)
+    if _use_own and (_own_cached := await _own.cached(browser_scope_key)):
+        cached_browser_sessions[browser_scope_key] = _own_cached
+        note_session_owner(_own_cached, calling_agent_id)
+        return _own_cached
+
     # Return cached session if still valid AND event bus alive
     if (
+        not _use_own and
         _cached_browser_session is not None
         and not getattr(_cached_browser_session, "_ecan_force_recreate", False)
         and is_session_alive(_cached_browser_session)
@@ -1258,6 +1269,16 @@ async def get_or_create_browser_session(
 
         if auto_browser.webdriver:
             mainwin.setWebDriver(auto_browser.webdriver)
+
+        if _use_own:
+            # Only the port of the browser we were given: cdp_port may still be the node's default (9228),
+            # where another Chrome can be listening.
+            if not auto_browser.cdp_port:
+                raise RuntimeError("The store's browser has no debugging port.")
+            _own_session = await _own.attach(browser_scope_key, int(auto_browser.cdp_port), auto_browser.id)
+            note_session_identity(_own_session, state)
+            note_session_owner(_own_session, calling_agent_id)
+            return _own_session
 
         if ctx.browser_driver_setting == 'native' and auto_browser.browser_session:
             # browser-use's reset() (run when the previous run stopped the session)

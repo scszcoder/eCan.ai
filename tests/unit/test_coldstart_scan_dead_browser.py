@@ -38,16 +38,16 @@ def _scan(sess):
 def test_dead_browser_is_not_probed_and_is_reported_once(probes, monkeypatch):
     warned = []
     monkeypatch.setattr(fd.logger, "warning", lambda msg, *a, **k: warned.append(msg))
-    dead = SimpleNamespace(session_manager=None, _cdp_client_root=None)
+    dead = SimpleNamespace(session_manager=None, cdp_client=None)
     assert _scan(dead) == 0 and _scan(dead) == 0 and _scan(dead) == 0
     assert probes == []                                   # no probe against a dead browser
     assert sum("scan paused" in m for m in warned) == 1   # said once, not every tick
 
 
 def test_live_browser_is_probed_again(probes):
-    sess = SimpleNamespace(session_manager=None, _cdp_client_root=None)
+    sess = SimpleNamespace(session_manager=None, cdp_client=None)
     _scan(sess)
-    sess.session_manager, sess._cdp_client_root = object(), object()   # browser came back
+    sess.session_manager, sess.cdp_client = object(), object()   # browser came back
     _scan(sess)
     assert probes == [sess]
     assert id(sess) not in fd._COLDSTART_DEAD_SESSIONS

@@ -32,6 +32,7 @@ import os
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, Optional
+from urllib.parse import urlsplit
 
 from utils import agent_status as _agent_status
 from utils.logger_helper import logger_helper as logger
@@ -59,7 +60,9 @@ _watches: Dict[str, _Watch] = {}
 def _cdp_url(session: Any) -> str:
     url = getattr(session, "cdp_url", None) or getattr(
         getattr(session, "browser_profile", None), "cdp_url", None)
-    return str(url or "").rstrip("/")
+    url = str(url or "").rstrip("/")
+    # A connected session holds the browser's ws:// address; the probe asks over http.
+    return f"http://{urlsplit(url).netloc}" if url.startswith("ws") else url
 
 
 def _cdp_answers(cdp_url: str) -> bool:
@@ -167,7 +170,8 @@ async def _drop_dead_session(w: _Watch) -> None:
     try:
         manager = getattr(w.mainwin, "browser_manager", None)
         for b in list(getattr(manager, "active_browsers", []) or []):
-            if getattr(b, "browser_session", None) is w.session:
+            if (getattr(b, "browser_session", None) is w.session
+                    or b.id == getattr(w.session, "_ecan_browser_record_id", None)):
                 await manager.shutdown_browser(b.id, force=True)
     except Exception as exc:
         logger.debug(f"[BrowserWatchdog] shutting down dead browser record: {exc}")

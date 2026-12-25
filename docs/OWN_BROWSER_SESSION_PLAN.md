@@ -88,6 +88,11 @@ a dropped connection).
 Move dispatch, page tools and replies, one platform at a time. 飞鸽 goes first because it can be tested on KEN.
 **Done when:** on KEN, test messages are answered once each at the baseline speed, including after a tab is closed,
 after a dropped connection, and with two stores open. Then a full day with no lost or duplicate reply.
+**Status:** code done together with most of step 4, `agent/ec_skills/browser_node/own_session.py`; not run on KEN yet.
+- `ECAN_OWN_BROWSER_SESSION=feige_chat,pdd_chat` (run.env) switches the named platforms. Unset, nothing changes.
+- A switched front desk builds no bu `Agent`: session, monitors, hooks. An event no hook handles goes back to waiting.
+- Tested on a real Chromium (`tests/unit/test_own_session_front_desk.py`): opening the store page, a dropped
+  connection, an evicted cache entry, a browser restarted on another port. The session object survives the first three.
 
 ### Step 4: Front desk without a bu `Agent`
 Stop building the 0.x agent for the front desk. What its AI handled (step 0) becomes a normal LLM call, a hook
