@@ -18,7 +18,8 @@ from typing import Any, Dict, List, Optional
 
 from knowledge.ks.index import Hit
 from knowledge.ks.text import (
-    POLICY_TOPIC_LABELS, attribute_family, detect_attribute_families, detect_topics, signal_terms, tokenize,
+    POLICY_TOPIC_LABELS, attribute_family, detect_attribute_families, detect_topics, join_nonempty, origin_note,
+    signal_terms, tokenize,
 )
 
 # Cosine thresholds differ by embedder family: the hashing embedder's scores
@@ -132,7 +133,8 @@ class Retrieval:
                          + "\n".join(lines))
         elif self.candidates:
             parts.append("[可能相关商品] " + "；".join(c["title"] for c in self.candidates[:5]))
-        return "\n".join(parts)
+        text = "\n".join(parts)
+        return join_nonempty([text, origin_note(self.query, text)])
 
 
 def product_background(product: Dict[str, Any]) -> List[Dict[str, str]]:

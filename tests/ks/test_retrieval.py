@@ -143,3 +143,15 @@ def test_any_category_card_question_gets_the_products_record(svc, shop, product,
     # No fact names the question; the record still reaches the model.
     assert not r["should_answer"] and "[商品资料]" in r["context"]
     assert expect in r["context"] and "不要说帮您核实、稍后回复" in r["context"]
+
+
+def test_a_shipping_city_nobody_wrote_down_is_named_as_missing(svc, shop):
+    # 拼多多 2026-12-25: the 48 小时发货 rule was found for "哪里发货的亲" and the LLM answered 浙江义乌.
+    store = shop["tmall"]["id"]
+    svc.save_policy("shipping", "现货 48 小时内发货，全国包邮，中通或圆通发出。")
+    for q in ("哪里发货的亲", "从哪个城市发货", "你们仓库在哪，几天发货", "发货地是广东吗", "哪个省发出来的", "是从广东发货吗"):
+        assert "没有写发货地" in svc.search(q, store_ref=store)["context"], q
+    for q in ("几天能发货", "哪天发货", "哪个快递发货", "从下单到发货要多久", "可以退货吗"):
+        assert "没有写发货地" not in svc.search(q, store_ref=store)["context"], q
+    svc.save_policy("shipping", "现货 48 小时内发货，从广东揭阳发出。")
+    assert "没有写发货地" not in svc.search("哪里发货的亲", store_ref=store)["context"]

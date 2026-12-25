@@ -113,6 +113,24 @@ def detect_topics(query: str) -> List[str]:
     return [topic for topic, words in POLICY_TOPICS.items() if any(w in q for w in words)]
 
 
+# "哪里发货" / "从哪个城市发" / "你们仓库在哪" / "发货地是广东吗"
+_PLACE_Q = r"(哪里|哪儿|哪边|哪省|哪市|哪个?(省|市|城|地|仓)|什么地方)"
+_ORIGIN_Q = re.compile(_PLACE_Q + r"[^，。？?\n]{0,6}(发|寄)|发货地|(发货|发出|寄出|仓库)[^，。？?\n]{0,4}" + _PLACE_Q
+                       + r"|仓库[^，。？?\n]{0,3}(哪|地址)|从(?!下单|付款|拍下)[^，。？?\n到]{2,8}(发货|发出|寄出)")
+# 产地 is where it was made, not where it ships from.
+_ORIGIN_A = re.compile(r"发货地(?!以)|仓库(在|位于|地址)|从[^，。\n]{2,12}(发货|发出|寄出)")
+
+
+def origin_note(query: str, text: str) -> str:
+    """A line for the answering LLM when the buyer asks where goods ship from and
+    the text found does not say. Shipping rules match such a question well, and the
+    LLM filled the gap with a city of its own (拼多多 2026-12-25: 浙江义乌)."""
+    if not _ORIGIN_Q.search(query or "") or _ORIGIN_A.search(text or ""):
+        return ""
+    return ("[注意] 顾客问的是发货地，以上资料没有写发货地：不要说出任何省份、城市或仓库，也不要承诺稍后回复，"
+            "直接回复“发货地以商品页面显示的为准，您可以在商品页查看”。")
+
+
 def detect_attribute_families(query: str) -> List[str]:
     q = (query or "").lower()
     return [fam for fam, words in ATTRIBUTE_SYNONYMS.items() if any(w in q for w in words)]

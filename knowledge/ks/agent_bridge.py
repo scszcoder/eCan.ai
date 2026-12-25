@@ -408,7 +408,7 @@ def _default_policy_answer(query: str, store_ref: str, saved: list, why: str) ->
     time (alpha 2026-10-20: an empty 商品知识 made every 七天无理由/运费险 question a
     placeholder). The store's own saved rule wins per topic. None when the
     question is not about a policy topic, or nothing is left to add."""
-    from knowledge.ks.text import POLICY_TOPIC_LABELS, detect_topics
+    from knowledge.ks.text import POLICY_TOPIC_LABELS, detect_topics, join_nonempty, origin_note
     topics = detect_topics(query)
     if not topics:
         return None
@@ -423,6 +423,7 @@ def _default_policy_answer(query: str, store_ref: str, saved: list, why: str) ->
             "回答时用“一般情况下”的口吻，结尾不要再加“以商品页/订单为准”之类的话；"
             "商品本身的信息（材质、尺码等）资料里确实没有时，才用一句话请顾客看商品详情页，不要编造，也不要承诺稍后回复。\n"
             + "\n".join(parts))
+    text = join_nonempty([text, origin_note(query, text)])
     logger.info(f"[KS] store={store_ref!r}: {why}; policy topics {used} answered from the standard "
                 f"template (the store has no saved rule for them)")
     return {

@@ -181,3 +181,8 @@ def test_card_question_without_a_fact_is_answered_from_the_record(wired):
     assert meta["data"]["source"] == "product_knowledge"
     assert "100%棉" in meta["data"]["response"] and "核实后再回复" not in meta["data"]["response"]
     assert meta["data"]["confidence"]["decision"]["should_answer"] is True
+
+
+def test_the_standard_template_says_it_has_no_shipping_city():
+    assert "没有写发货地" in ab._default_policy_answer("哪里发货的亲", "s1", [], "test")["data"]["response"]
+    assert "没有写发货地" not in ab._default_policy_answer("几天发货", "s1", [], "test")["data"]["response"]
