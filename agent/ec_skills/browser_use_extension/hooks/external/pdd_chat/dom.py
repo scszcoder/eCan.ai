@@ -387,6 +387,27 @@ async def list_sessions(evaluate: Evaluate) -> List[Dict[str, Any]]:
     return _parse(await evaluate(LIST_SESSIONS_JS)) or []
 
 
+ANSWERED_GROUP = "reply"       # the page's 已回复 section
+ANSWERED_SETTLE_S = 1.0
+
+
+async def drop_answered_rows(evaluate: Evaluate, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The rows of *items* whose conversation is not in 已回复. A row must be there twice, a
+    moment apart: right after a customer writes, the page may not have moved it yet."""
+    async def answered() -> set:
+        return {r["uid"] for r in await list_sessions(evaluate) if r.get("group") == ANSWERED_GROUP}
+
+    def uid(item: Dict[str, Any]) -> str:
+        return str(item.get("customer_id") or item.get("customer_name") or "")
+
+    suspects = {uid(i) for i in items} & await answered()
+    if not suspects:
+        return items
+    await asyncio.sleep(ANSWERED_SETTLE_S)
+    suspects &= await answered()
+    return [i for i in items if uid(i) not in suspects]
+
+
 async def open_session(evaluate: Evaluate, uid: str) -> Dict[str, Any]:
     return _parse(await evaluate(open_session_js(uid)))
 

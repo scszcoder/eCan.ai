@@ -529,8 +529,8 @@ async def coldstart_overdue_recovery_scan(legacy_dispatcher=None, browser_sessio
     # client not initialized") on every ~5 s tick -- ~24k failed evals over 16 h
     # in a customer log (2026-10-18, store B's Chrome dead for 8 h). Skip; say so
     # once per dead episode.
-    if (getattr(browser_session, "session_manager", None) is None
-            or getattr(browser_session, "_cdp_client_root", None) is None):
+    from agent.ec_skills.browser_use_extension.event_monitor import _connected_client
+    if getattr(browser_session, "session_manager", None) is None or _connected_client(browser_session) is None:
         if not _COLDSTART_DEAD_SESSIONS.get(id(browser_session)):
             _COLDSTART_DEAD_SESSIONS[id(browser_session)] = True
             logger.warning(

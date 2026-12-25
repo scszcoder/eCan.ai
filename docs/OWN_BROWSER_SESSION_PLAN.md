@@ -3,7 +3,7 @@
 **Goal:** real-time chat runs on eCan's own browser session and needs no browser-use (bu) at all.
 bu 1.x is used only where an AI works through a page. Then bu 0.x is removed.
 
-**Status (2026-12-24):** steps 0 and 1 done on the dev PC. Nothing in the app uses `StoreBrowser` yet.
+**Status (2026-12-24):** steps 0 to 2 done on the dev PC. Nothing in the app uses `StoreBrowser` yet.
 
 ## What the code shows
 
@@ -74,6 +74,15 @@ tabs, open, switch, evaluate, survive a dropped connection, leave the browser ru
 ### Step 2: Event monitor
 Run the monitor on `StoreBrowser`. `_cdp_client_root` is replaced by a public member.
 **Done when:** both kinds of session report the same events on a test page that adds, removes and reorders rows.
+**Result:** done, `tests/unit/test_event_monitor_sessions.py`, 9 passed (rows, reordering, captured HTTP responses,
+a dropped connection).
+- No setting yet: a monitor on one session and replies on the other would split the state keyed by session. The
+  setting comes with step 3, where both move together.
+- 拼多多's page monitor now drops rows the page lists under 已回复, so it no longer takes our replies for customers.
+  It also no longer opens a second chat page, which would sign the first one out.
+- The `websocket` and `sse` monitor kinds do not start on either session (`Network.enable` is sent to the browser
+  instead of a tab). An old fault; the chat skills use `dom_mutation`. Not fixed.
+- HTTP capture does not come back after a dropped connection: its handlers stay on the old client.
 
 ### Step 3: 飞鸽, then 拼多多
 Move dispatch, page tools and replies, one platform at a time. 飞鸽 goes first because it can be tested on KEN.

@@ -1194,6 +1194,15 @@ def _target_info_matches_patterns(target_info: Any, patterns: List[str]) -> bool
     return any(_monitor_url_matches(target_url, pat) for pat in patterns)
 
 
+def _connected_client(session: Any) -> Any:
+    """The session's own CDP client, or None while it is not connected. eCan's StoreBrowser
+    then has None; browser-use 0.x raises."""
+    try:
+        return session.cdp_client
+    except (AttributeError, AssertionError):
+        return None
+
+
 async def _resolve_monitor_target_id_live(
     session: Any,
     cfg: EventMonitorConfig,
@@ -1217,7 +1226,7 @@ async def _resolve_monitor_target_id_live(
     if candidate and candidate != avoid_target_id:
         return candidate
 
-    root = getattr(session, "_cdp_client_root", None)
+    root = _connected_client(session)
     if root is None:
         return ""
 
@@ -1289,7 +1298,7 @@ async def _ensure_monitor_cdp_ready(session: Any, mutation_state: Dict[str, Any]
     _CDP_UNREACHABLE_BACKOFF_S = 10.0
     _CDP_HEALTHY_INTERVAL_S = 1.0
 
-    cdp_root = getattr(session, "_cdp_client_root", None)
+    cdp_root = _connected_client(session)
     session_manager = getattr(session, "session_manager", None)
     if cdp_root is not None and session_manager is not None:
         if mutation_state.get("_cdp_unreachable_surfaced"):
@@ -1322,7 +1331,7 @@ async def _ensure_monitor_cdp_ready(session: Any, mutation_state: Dict[str, Any]
     except Exception as exc:
         start_exc = exc
 
-    cdp_root = getattr(session, "_cdp_client_root", None)
+    cdp_root = _connected_client(session)
     session_manager = getattr(session, "session_manager", None)
     ready = cdp_root is not None and session_manager is not None
     if ready:
@@ -2366,7 +2375,7 @@ async def _start_dom_mutation_monitor(
             browser_profile_id=browser_profile_id)
         
         # Get CDP client from session
-        cdp_client = session.cdp_client if hasattr(session, 'cdp_client') else None
+        cdp_client = _connected_client(session)
         if not cdp_client:
             logger.error(f"[EventMonitor] No CDP client available for DOM mutation monitor '{cfg.label}'")
             return None
@@ -2425,8 +2434,12 @@ async def _start_dom_mutation_monitor(
             # tab so the per-customer bubble scrapes (which stay on _resolved_tid)
             # can't blind it. See _open_detection_tab.
             _det_tid = ""
+            # Only for a site that keeps several tabs: a second 拼多多 chat page signs in
+            # again and freezes the first.
+            _tp_det = getattr(_live_chat_bridge(), "tab_pool", None)
             if (
-                (_live_chat_env("ECAN_LIVE_CHAT_DEDICATED_DETECTION_TAB") or "1") != "0"
+                _tp_det is not None
+                and (_live_chat_env("ECAN_LIVE_CHAT_DEDICATED_DETECTION_TAB") or "1") != "0"
                 and _resolved_tid
             ):
                 try:
@@ -2438,7 +2451,6 @@ async def _start_dom_mutation_monitor(
                         _det_tid = await _open_detection_tab(
                             session, _murl, owner=f"{target_agent_id or ''}:{cfg.label}")
                     if _det_tid:
-                        _tp_det = _live_chat_bridge().tab_pool
                         _pool_det = _tp_det.get_pool(session)
                         _pool_det.designate_detection_tab(_det_tid)
                         # bubble scrapes use the original tab; pin it as the monitor/scrape tab
@@ -3639,12 +3651,15 @@ async def _check_for_customer_changes(mutation_state, cfg, bridge_callback, sess
         ):
             try:
                 _lc_bridge = _live_chat_bridge()
-                _lc_dispatch_state = _lc_bridge.dispatch_state
-                _lc_last_agent_reply_by_customer = _lc_dispatch_state.last_agent_reply_by_customer
-                _lc_matches_recent_agent_reply = _lc_dispatch_state.matches_recent_agent_reply
-                _lc_normalize_reply_text = _lc_dispatch_state.normalize_reply_text
-                _lc_reply_echo_matches = _lc_dispatch_state.reply_echo_matches
-                _lc_normalize_customer_key = _lc_bridge.dom._normalize_dispatch_identity_key
+                # Not every site keeps a list of our recent replies (拼多多 does not); the
+                # rest of the filter must work without it.
+                _lc_dispatch_state = getattr(_lc_bridge, "dispatch_state", None)
+                if _lc_dispatch_state is not None:
+                    _lc_last_agent_reply_by_customer = _lc_dispatch_state.last_agent_reply_by_customer
+                    _lc_matches_recent_agent_reply = _lc_dispatch_state.matches_recent_agent_reply
+                    _lc_normalize_reply_text = _lc_dispatch_state.normalize_reply_text
+                    _lc_reply_echo_matches = _lc_dispatch_state.reply_echo_matches
+                    _lc_normalize_customer_key = _lc_bridge.dom._normalize_dispatch_identity_key
                 _lc_first_system_row_match = _lc_bridge.system_message_filter.first_system_row_match
                 _kept_items = []
                 _dropped_reasons = []
@@ -3687,7 +3702,7 @@ async def _check_for_customer_changes(mutation_state, cfg, bridge_callback, sess
                                 f"banner row for thread-scrape "
                                 f"customer={_item.get('customer_name')!r} (WS missed new conv)")
                             _reason = ""
-                    if not _reason and isinstance(_item, dict):
+                    if not _reason and _lc_dispatch_state is not None and isinstance(_item, dict):
                         _cust_key = _lc_normalize_customer_key(
                             str(
                                 _item.get("customer_name")
@@ -3764,6 +3779,29 @@ async def _check_for_customer_changes(mutation_state, cfg, bridge_callback, sess
                     f"[EventMonitor] live-chat system-message filter failed "
                     f"(non-fatal): {_lc_filter_exc}"
                 )
+
+        # A site whose page shows which conversations are answered: a new preview there is
+        # our own reply or the platform's text, not a customer waiting.
+        _drop_answered = getattr(_live_chat_bridge(), "drop_answered_rows", None)
+        if added_items and _drop_answered is not None:
+            async def _read_page(js: str) -> Any:
+                r = await _monitor_runtime_evaluate(
+                    session, mon_client, {"expression": js, "returnByValue": True}, session_id=mon_sid)
+                return (r.get("result") or {}).get("value")
+
+            try:
+                _waiting = await _drop_answered(_read_page, added_items)
+            except Exception as _answered_err:
+                logger.warning(f"[EventMonitor] answered-row check failed, keeping all rows: {_answered_err!r}")
+                _waiting = added_items
+            if len(_waiting) != len(added_items):
+                logger.info(f"[EventMonitor] {len(added_items) - len(_waiting)} new row(s) already answered, "
+                            f"not passed on (label='{cfg.label}')")
+                added_items = _waiting
+                added_keys = [
+                    str(item.get(key_field) or item.get("identity_key") or "").strip()
+                    for item in added_items
+                ] if key_field or key_fields else added_keys[:len(added_items)]
 
         # -----------------------------------------------------------------
         # Tier-1 Instant ACK: send a canned reply via CDP BEFORE routing

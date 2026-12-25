@@ -47,6 +47,7 @@ class PddRunnerBridge:
     hot_path = types.SimpleNamespace(_is_retryable_send_error=_is_retryable_send_error,
                                      HOT_PATH_DRIFT_RETRY_BACKOFF_S=0.6)
     dom = dom
+    drop_answered_rows = staticmethod(dom.drop_answered_rows)
 
     @property
     def typing_lock(self):
