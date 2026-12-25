@@ -1,4 +1,4 @@
-"""docs/OWN_BROWSER_SESSION_PLAN.md, step 4: a front desk loads and runs with browser-use blocked from import."""
+"""docs/OWN_BROWSER_SESSION_PLAN.md, steps 4 and 6: the app loads and a front desk runs with browser-use blocked from import."""
 import os
 import subprocess
 import sys
@@ -34,6 +34,18 @@ for site in ("feige_chat", "pdd_chat"):
     b = live_chat_dispatch.runner_bridge(site)
     assert {b.open_session_tool_name, b.send_message_tool_name} <= set(custom_controller.actions), site
 assert "browser_use" not in sys.modules
+print("ALL", "GOOD", flush=True)
+import os; os._exit(0)
+""")
+    assert "ALL GOOD" in r.stdout, r.stderr[-3000:]
+
+
+def test_the_app_loads():
+    r = run("""
+import agent.ec_agent, agent.agent_converter, agent.mcp.server.server, agent.ec_agents.agent_utils, agent.ec_tasks.worker_context
+import gui.unified_browser_manager
+from agent.ec_agent import EC_Agent
+assert EC_Agent.__mro__ == (EC_Agent, object) and "browser_use" not in sys.modules
 print("ALL", "GOOD", flush=True)
 import os; os._exit(0)
 """)

@@ -53,8 +53,6 @@ from mcp.server.sse import SseServerTransport
 from mcp.server.streamable_http import StreamableHTTPServerTransport
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.types import CallToolResult, TextContent, Tool
-from browser_use.actor import Page, Element, Mouse
-from browser_use.browser.events import SwitchTabEvent
 
 # Local application imports
 from agent.mcp.server.ads_power.ads_power import connect_to_adspower, connect_to_existing_chrome
@@ -1136,6 +1134,7 @@ async def in_browser_switch_tab(mainwin, args):
                         # target_info is a TypedDict with 'targetId' key
                         target_id = target_info.get("targetId") if target_info else None
                         if target_id:
+                            from browser_use.browser.events import SwitchTabEvent
                             await browser_session.event_bus.dispatch(SwitchTabEvent(target_id=target_id))
                             switched = True
                         break

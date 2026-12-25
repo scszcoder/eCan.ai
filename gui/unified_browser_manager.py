@@ -10,7 +10,6 @@ import sys
 import os
 import asyncio
 from threading import Lock
-from functools import wraps
 
 from agent.playwright import get_playwright_manager
 from utils.logger_helper import get_traceback
@@ -26,10 +25,6 @@ if TYPE_CHECKING:
     from browser_use import Agent, BrowserSession
     from browser_use.filesystem.file_system import FileSystem
 
-from browser_use import Agent, BrowserSession
-from browser_use.browser.profile import BrowserProfile
-from browser_use.llm.openai.chat import ChatOpenAI
-from browser_use.browser.session import DEFAULT_BROWSER_PROFILE
 try:
     from ..mcp.server.ads_power.ads_power import startAdspowerProfile
 except ImportError:
@@ -43,39 +38,13 @@ except ImportError:
     from agent.mcp.server.ads_power.ads_power import startAdspowerProfile
 
 
-class LoggingChatOpenAI(ChatOpenAI):
-    def __init__(self, *args, **kwargs):
-        """Initialize with all parent class parameters."""
-        super().__init__(*args, **kwargs)
-    
-    def get_client(self):
-        client = super().get_client()
-        original_create = client.chat.completions.create
-
-        @wraps(original_create)
-        async def create_with_logging(*args, **kwargs):
-            response = await original_create(*args, **kwargs)
-            org = None
-
-            try:
-                org = response.response.headers.get("openai-organization")
-            except AttributeError:
-                pass
-
-            if org:
-                self.logger.info("OpenAI organization: %s", org)
-
-            return response
-
-        client.chat.completions.create = create_with_logging
-        return client
-
 load_dotenv()
 
 # Global Chrome process tracker (supports multiple instances)
 _chrome_process = None
 _chrome_port = None
 _chrome_processes: Dict[int, Any] = {}  # port -> Popen, tracks all launched instances
+
 
 
 def _is_port_in_use(port: int) -> bool:
@@ -519,7 +488,7 @@ def _start_chrome_with_cdp(
         return False
 
 
-def _build_browser_session(br_type="existing_chrome", adspower_profile="", port="9228", headless=False) -> BrowserSession:
+def _build_browser_session(br_type="existing_chrome", adspower_profile="", port="9228", headless=False) -> "Optional[BrowserSession]":
     """
     Construct a BrowserSession for Native (CDP) mode only.
     
@@ -582,12 +551,13 @@ def _build_browser_session(br_type="existing_chrome", adspower_profile="", port=
             logger.warning(f"[BrowserManager] Failed to auto-start Chrome, will attempt to connect anyway")
     
     logger.info(f"[BrowserManager] Using Native (CDP) mode, cdp_url: {cdp_url}")
+    from browser_use import BrowserProfile, BrowserSession
     profile = BrowserProfile(headless=headless, cdp_url=cdp_url)
     profile.is_local = False
     return BrowserSession(browser_profile=profile, id="ec"+uuid7str())
 
 
-def _build_adspower_browser_session(profile_id: str) -> BrowserSession:
+def _build_adspower_browser_session(profile_id: str) -> "BrowserSession":
     """Attach BrowserUse to an AdsPower-managed Chrome profile."""
 
     api_key = os.getenv("ADSPOWER_API_KEY")
@@ -626,6 +596,7 @@ def _build_adspower_browser_session(profile_id: str) -> BrowserSession:
     else:
         logger.debug("[BrowserSession] adspower cdp_url:", cdp_url)
 
+    from browser_use import BrowserProfile, BrowserSession
     profile = BrowserProfile(headless=False, cdp_url=cdp_url)
     profile.is_local = False
     return BrowserSession(browser_profile=profile, id="ap"+uuid7str())
@@ -785,7 +756,6 @@ class UnifiedBrowserManager:
 
         if self._browser_session is None:
             try:
-                from browser_use.browser import BrowserSession as _BrowserSession
                 # Note: BrowserSession needs to be created after AsyncWebCrawler is started
                 # This is just preparation, actual creation should be done when needed
                 if br_type == "adspower":
@@ -800,6 +770,7 @@ class UnifiedBrowserManager:
                 else:
                     # this is simply bring up a new chromium browser
                     logger.debug("BrowserSession new chromium will be created when needed")
+                    from browser_use.browser.session import DEFAULT_BROWSER_PROFILE, BrowserSession
                     self._browser_session = BrowserSession(browser_profile=DEFAULT_BROWSER_PROFILE, id="nc"+uuid7str())
                     print("BrowserSession new chromium created")
                 return self._browser_session

@@ -1015,7 +1015,7 @@ def _convert_agent_dict_to_ec_agent(
             from agent.ec_agents.agent_utils import _session_proxy_browser_llm
             browser_use_llm = _session_proxy_browser_llm()
         if not browser_use_llm:
-            raise ValueError("Failed to create browser_use LLM from main_window. Please configure LLM provider API key in Settings.")
+            logger.warning("[AgentConverter] no model for browser nodes that name none; set an LLM provider key in Settings")
         
         avatar = agent_data.get('avatar') or DBAvatarService.generate_default_avatar(agent_data.get('id'))
         

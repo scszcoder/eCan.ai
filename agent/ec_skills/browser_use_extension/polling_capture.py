@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
-from browser_use import BrowserSession
+from agent.ec_skills.browser_use_extension.browser_actions import BrowserSession
 from utils.logger_helper import logger_helper as logger
 
 

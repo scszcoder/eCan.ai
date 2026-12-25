@@ -4,6 +4,7 @@ import asyncio
 import uuid
 from typing import Dict, List, Optional
 from dotenv import load_dotenv
+from uuid_extensions import uuid7str
 from queue import Queue
 from concurrent.futures import ThreadPoolExecutor
 
@@ -37,7 +38,6 @@ from agent.a2a import local_delivery as _a2a_local
 from agent.a2a import shared_server as _a2a_shared
 from agent.chats.unified_messenger import UnifiedMessenger, create_unified_messenger
 
-from browser_use.agent.service import Agent
 from agent.ec_skill import EC_Skill
 from agent.run_utils import time_execution_sync
 from agent.ec_tasks import TaskRunner, ManagedTask
@@ -76,7 +76,7 @@ TASK_TRIGGER_MAP = {
 }
 
 
-class EC_Agent(Agent):
+class EC_Agent:
 	@time_execution_sync('--init (agent)')
 	def __init__(
 		self,
@@ -96,9 +96,12 @@ class EC_Agent(Agent):
 		vehicle: Optional[str] = None,
 		avatar: Optional[Dict] = None,
         cloud_based: Optional[bool] = False,
-		*args,
-		**kwargs
+		*,
+		llm=None,  # the browser nodes' default model
+		task: str = "",  # unused: agents were browser-use Agents, which required one
 	):
+		self.id = uuid7str()  # of this object; the agent's own id is card.id
+		self.llm = llm
 		# Core components
 		self.tasks = tasks if tasks is not None else []  # Ensure tasks is never None
 		self.skill_llm = skill_llm
@@ -108,7 +111,6 @@ class EC_Agent(Agent):
 		self.skills = skills if skills is not None else []  # Use skills (unified naming)
 		self._stop_event = asyncio.Event()
 
-		# Save card before calling super().__init__() to ensure it's preserved
 		self.card = card
 
 		# Agent properties
@@ -135,13 +137,6 @@ class EC_Agent(Agent):
 		else:
 			self.avatar = avatar
 
-		# Auto-detect model vision support and set use_vision accordingly to avoid warnings
-		if 'use_vision' not in kwargs:
-			from agent.ec_skills.llm_utils.llm_utils import get_use_vision_from_llm
-			llm = kwargs.get('llm')
-			kwargs['use_vision'] = get_use_vision_from_llm(llm, context="EC_Agent")
-
-		super().__init__(*args, **kwargs)
 		# Configure extraction
 		from agent.memory.service import MemoryManager
 
