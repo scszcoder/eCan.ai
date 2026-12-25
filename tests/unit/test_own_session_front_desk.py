@@ -41,7 +41,7 @@ async def until(check, seconds=15):
 class Chrome:
     """Stands in for the store profile's browser: start it, kill it, start it again on another port."""
     def __init__(self, folder):
-        self.folder, self.proc, self.port, self.asked = folder, None, 0, 0
+        self.folder, self.proc, self.port, self.asked, self.stale = folder, None, 0, 0, 0
 
     async def start(self):
         self.port = fp._free_port()
@@ -58,7 +58,12 @@ class Chrome:
 
     def acquire_browser(self, **kw):
         self.asked += 1
-        return SimpleNamespace(id="rec1", status="in_use", cdp_port=self.port, webdriver=None, browser_session=None)
+        assert kw["connect_browser_session"] is False
+        return SimpleNamespace(id="rec1", status="in_use", cdp_port=self.stale or self.port, webdriver=None,
+                               browser_session=None)
+
+    def forget_browser(self, record_id):
+        self.stale = 0
 
 
 @pytest.fixture
@@ -166,6 +171,7 @@ async def test_browser_restarted_on_another_port(desk):
     await desk.turn(evt=None)
     old = only(desk)
     await asyncio.to_thread(desk.chrome.stop)
+    desk.chrome.stale = old.port  # the manager has not noticed
     await desk.chrome.start()
     own_session.RECONNECT_WAIT_S, wait = 1, own_session.RECONNECT_WAIT_S
     try:

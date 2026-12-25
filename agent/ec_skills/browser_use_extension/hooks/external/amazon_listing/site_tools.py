@@ -22,8 +22,7 @@ import time
 
 from pydantic import BaseModel, Field
 
-from browser_use import BrowserSession
-from browser_use.agent.views import ActionResult
+from agent.ec_skills.browser_use_extension.browser_actions import ActionResult, BrowserSession
 
 from utils.logger_helper import logger_helper as logger
 from agent.ec_skills.browser_use_extension.extension_tools_service import custom_controller

@@ -47,6 +47,7 @@ Constants:
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 import re
@@ -1233,7 +1234,7 @@ async def get_or_create_browser_session(
     # browser blocks for seconds (process scan, tab and window checks over blocking
     # websockets). After a restart five due runs launched at once and every other store's
     # session start starved past its timeout (2026-11-27).
-    auto_browser = await asyncio.to_thread(
+    acquire = functools.partial(
         browser_manager.acquire_browser,
         agent_id=_node_agent_id,
         task=(f"browser_automation_{ctx.node_name}:{browser_scope_key}" if isolate_scope else f"browser_automation_{ctx.node_name}"),
@@ -1258,7 +1259,9 @@ async def get_or_create_browser_session(
             or None
         ),
         connect_webdriver=_connect_webdriver,
+        **({"connect_browser_session": False} if _use_own else {}),
     )
+    auto_browser = await asyncio.to_thread(acquire)
 
     if auto_browser and auto_browser.status != BrowserStatus.ERROR:
         # When cdp_port was auto-assigned (0), update to the actual port
@@ -1273,9 +1276,18 @@ async def get_or_create_browser_session(
         if _use_own:
             # Only the port of the browser we were given: cdp_port may still be the node's default (9228),
             # where another Chrome can be listening.
-            if not auto_browser.cdp_port:
-                raise RuntimeError("The store's browser has no debugging port.")
-            _own_session = await _own.attach(browser_scope_key, int(auto_browser.cdp_port), auto_browser.id)
+            try:
+                _own_session = await _own.attach(browser_scope_key, auto_browser.cdp_port, auto_browser.id)
+            except Exception as exc:
+                # The manager still held the record of a browser that is gone.
+                logger.warning(f"[BrowserAutomation] store browser on port {auto_browser.cdp_port} does not "
+                               f"answer ({exc!r}); getting it again")
+                browser_manager.forget_browser(auto_browser.id)
+                auto_browser = await asyncio.to_thread(acquire)
+                if not auto_browser or auto_browser.status == BrowserStatus.ERROR:
+                    raise RuntimeError(f"The store's browser did not start: "
+                                       f"{auto_browser.last_error if auto_browser else 'none available'}") from exc
+                _own_session = await _own.attach(browser_scope_key, auto_browser.cdp_port, auto_browser.id)
             note_session_identity(_own_session, state)
             note_session_owner(_own_session, calling_agent_id)
             return _own_session

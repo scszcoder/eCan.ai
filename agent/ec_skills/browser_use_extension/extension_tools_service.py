@@ -12,16 +12,20 @@ from typing import Any, Dict, Optional, List
 from pathlib import Path
 from config.app_info import app_info
 from utils.logger_helper import logger_helper as logger
-from browser_use.agent.views import ActionResult
-from browser_use import BrowserSession, Controller
-from browser_use.filesystem.file_system import FileSystem
-from browser_use.tools.views import UploadFileAction as _BuUploadFileAction
-from pydantic import model_validator
+from agent.ec_skills.browser_use_extension.browser_actions import (
+    ActionResult,
+    BrowserSession,
+    FileSystem,
+    custom_controller,
+)
+from pydantic import BaseModel, model_validator
 
 
-class UploadFileAction(_BuUploadFileAction):
+class UploadFileAction(BaseModel):
     """upload_file(index, path). Models often name the path "file_path"; every such call
     failed validation until browser-use stopped the step (hosonshop previews, 2026-12-13)."""
+    index: int
+    path: str
 
     @model_validator(mode="before")
     @classmethod
@@ -213,9 +217,6 @@ from agent.ec_skills.label_utils.print_label import (
 
 from agent.ec_skills.llm_utils.llm_utils import try_parse_json
 from app_context import AppContext
-
-# Create a shared controller with custom actions for browser_use
-custom_controller = Controller()
 
 # Global registry to track current agent instance for file path authorization
 _current_agent_instance = None

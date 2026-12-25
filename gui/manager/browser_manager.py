@@ -1285,7 +1285,8 @@ class BrowserManager:
                     browser_session=session,
                     webdriver=driver,
                     slot_id=slot_id,
-                    status=BrowserStatus.IDLE if (driver or session) else BrowserStatus.ERROR,
+                    status=(BrowserStatus.IDLE if driver or session or (final_cdp_url and not connect_browser_session)
+                            else BrowserStatus.ERROR),
                 )
 
                 self._browsers[browser.id] = browser
@@ -1328,6 +1329,7 @@ class BrowserManager:
         downloads_path: Optional[str] = None,
         profile: Optional[str] = None,
         connect_webdriver: bool = True,
+        connect_browser_session: bool = True,
     ) -> Optional[AutoBrowser]:
         """
         Acquire a browser for an agent's use.
@@ -1346,6 +1348,7 @@ class BrowserManager:
             create_if_not_found: Whether to create a new browser if none available
             downloads_path: Path for browser downloads (optional, updates existing browser profile if found)
             profile: Browser profile name to use (optional, for browser_use BrowserProfile)
+            connect_browser_session: False for a caller with its own session (store_browser.py)
             
         Returns:
             Acquired AutoBrowser instance or None
@@ -1410,6 +1413,10 @@ class BrowserManager:
             # Cancel any pending idle shutdown so the browser isn't killed mid-reuse
             self.cancel_pending_shutdown(browser.id)
 
+            if connect_browser_session and browser.browser_session is None and browser.cdp_url:
+                browser.browser_session = _create_browser_session_for_cdp(  # its last user had its own session
+                    browser.cdp_url, "ec", downloads_path=downloads_path, profile_name=profile)
+
             # Update downloads_path on existing browser's profile if provided
             if downloads_path and browser.browser_session:
                 try:
@@ -1447,6 +1454,7 @@ class BrowserManager:
                 profile=_slot_profile,
                 slot_id=_assigned_slot.id if _assigned_slot else None,
                 connect_webdriver=connect_webdriver,
+                connect_browser_session=connect_browser_session,
             )
 
             # Only mark in use if browser was created successfully

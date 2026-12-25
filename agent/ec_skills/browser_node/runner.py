@@ -576,7 +576,7 @@ async def run_browser_passive_step(
         passive_agent_cache: ``{id(session): PassiveAgent}`` reuse map.
     """
     from agent.ec_skills.browser_use_extension.passive_agent import PassiveAgent
-    from agent.ec_skills.browser_use_extension.extension_tools_service import custom_controller
+    from agent.ec_skills.browser_use_extension.browser_actions import bu0_controller
 
     actions = _extract_passive_actions(state, node_name)
     logger.info(f"[PassiveMode] Extracted {len(actions)} actions from state")
@@ -599,7 +599,7 @@ async def run_browser_passive_step(
     if pa is None:
         pa = PassiveAgent(
             browser_session=browser_session,
-            tools=custom_controller,
+            tools=bu0_controller(),
             privacy_enabled=True,
         )
         if last_known_focus_target_id:
@@ -5514,10 +5514,8 @@ async def run_cloud_agent(
     ``_NoSessionsShim`` wrapper hack is no longer needed).
     """
     from agent.ec_skills.browser_use_extension.cloud_agent import CloudAgent
-    from agent.ec_skills.browser_use_extension.extension_tools_service import (
-        custom_controller,
-        set_current_agent,
-    )
+    from agent.ec_skills.browser_use_extension.browser_actions import bu0_controller
+    from agent.ec_skills.browser_use_extension.extension_tools_service import set_current_agent
 
     logger.info("[BrowserAutomation] Running in CLOUD AGENT mode (hybrid_cloud/full_cloud)")
     send_skill_editor_log("log", "[BrowserAutomation] Starting cloud agent mode")
@@ -5544,7 +5542,7 @@ async def run_cloud_agent(
         agent = CloudAgent(
             task=task,
             llm=llm,
-            controller=custom_controller,
+            controller=bu0_controller(),
             transport=transport,
             run_id=run_id,
             acct_site_id=acct_site_id,
@@ -6363,7 +6361,7 @@ class BrowserRunSession:
         :meth:`run` as a local — methods of a nested class cannot
         see another method's locals, only enclosing-function scope.
         """
-        from agent.ec_skills.browser_use_extension.extension_tools_service import custom_controller
+        from agent.ec_skills.browser_use_extension.browser_actions import bu0_controller
         from agent.ec_skills.browser_node.runner import (
             build_local_llm as _build_local_llm,
             attach_llm_token_context as _attach_token_ctx,
@@ -6405,7 +6403,7 @@ class BrowserRunSession:
         )
 
         controller = _filter_controller_actions(
-            custom_controller,
+            bu0_controller(),
             self.ctx.node_allowed_actions,
             self.ctx.node_excluded_actions,
             node_name=self.ctx.node_name,
@@ -7648,11 +7646,6 @@ class BrowserRunSession:
 
         try:
             import asyncio
-            from browser_use import Agent as BUAgent
-            from browser_use.browser.profile import BrowserProfile
-            from agent.ec_skills.browser_use_extension.extension_tools_service import custom_controller
-            # from browser_use.browser.context import BUBrowserContext as BUBrowserContext
-        
             # Patch navigation timeout to reduce "Page readiness timeout" warnings
             # browser_use hardcodes 4s cross-domain / 2s same-domain, which is too short for many sites
             log_msg = f"🤖 Executing node Browser Automation node: {self.ctx.node_name}"

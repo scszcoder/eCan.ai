@@ -99,6 +99,12 @@ Stop building the 0.x agent for the front desk. What its AI handled (step 0) bec
 rule, or a 1.x run.
 **Done when:** a front desk process runs with bu 0.x blocked from import.
 
+**Status:** done in code, not run on KEN. `tests/unit/test_front_desk_without_bu0.py` blocks `browser_use` from import,
+loads both chat platforms with their send tools, and runs a front desk on a real Chromium.
+- Page and tool actions now live in eCan's own registry, `browser_use_extension/browser_actions.py`. A 0.x agent gets
+  the same actions through `bu0_controller()`.
+- With the setting on, the browser manager builds no 0.x session.
+
 ### Step 5: AI-driven skills to 1.x
 One skill at a time, each compared with its 0.x version on result, steps, time and tokens.
 Needed first:

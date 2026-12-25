@@ -44,6 +44,8 @@ async def cached(scope: str) -> Optional[StoreBrowser]:
 
 async def attach(scope: str, port: int, record_id: str = "") -> StoreBrowser:
     """The scope's session on the browser at *port*: the one it has, unless the browser moved."""
+    if not port:
+        raise RuntimeError("The store's browser has no debugging port.")
     lock = _locks.setdefault(f"{scope}|{id(asyncio.get_running_loop())}", asyncio.Lock())
     async with lock:
         old = _sessions.get(scope)
