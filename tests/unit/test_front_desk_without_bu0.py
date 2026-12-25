@@ -52,6 +52,17 @@ import os; os._exit(0)
     assert "ALL GOOD" in r.stdout, r.stderr[-3000:]
 
 
+def test_the_app_does_not_load_it_even_where_installed():
+    r = subprocess.run([sys.executable, "-X", "utf8", "-c", """
+import sys
+import gui.MainGUI, agent.agent_converter, agent.mcp.server.server, agent.ec_skills.build_node, agent.ec_tasks.runner
+import agent.ec_skills.browser_node.runner, agent.ec_skills.browser_node.own_session, agent.ec_skills.live_chat_dispatch
+print("LOADED", "browser_use" in sys.modules, flush=True)
+import os; os._exit(0)
+"""], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=100)
+    assert "LOADED False" in r.stdout, r.stdout[-500:] + r.stderr[-3000:]
+
+
 def test_front_desk_runs():
     r = run("""
 import pytest
@@ -61,3 +72,37 @@ print("ALL", "GOOD" if code == 0 else f"BAD {code}", flush=True)
 import os; os._exit(0)
 """)
     assert "ALL GOOD" in r.stdout, r.stdout[-3000:]
+
+
+# Loaded only when a 0.x agent runs. They go away with it; nothing may be added here.
+BU0_ONLY = {f"agent/ec_skills/browser_use_extension/{n}.py"
+            for n in ("agent_config", "cloud_agent", "lambda_proxy_llm", "passive_agent", "privacy_agent")}
+
+
+def test_nothing_new_loads_browser_use_at_import():
+    import ast
+    import subprocess
+    files = subprocess.run(["git", "ls-files", "*.py"], cwd=ROOT, capture_output=True, text=True).stdout.split("\n")
+
+    def at_import(body):
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or (
+                    isinstance(node, ast.If) and "TYPE_CHECKING" in ast.unparse(node.test)):
+                continue
+            yield node
+            for part in ("body", "orelse", "finalbody", "handlers"):
+                yield from at_import(getattr(node, part, []))
+
+    found = set()
+    for f in files:
+        if not f or f.startswith(("tests/", "crawler_v1/")) or not (ROOT / f).exists():
+            continue
+        try:
+            tree = ast.parse((ROOT / f).read_text(encoding="utf-8-sig"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        names = [n.module or "" for n in at_import(tree.body) if isinstance(n, ast.ImportFrom) and not n.level]
+        names += [a.name for n in at_import(tree.body) if isinstance(n, ast.Import) for a in n.names]
+        if any(n.split(".")[0] == "browser_use" for n in names):
+            found.add(f)
+    assert found == BU0_ONLY

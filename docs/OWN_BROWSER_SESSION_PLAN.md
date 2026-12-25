@@ -128,6 +128,25 @@ copy of the export pages: both gave the right answer (deepseek-v4-flash 28 s, gl
 Move what is left: listing bundles, MCP server, LLM adapters, browser managers, selenium helpers.
 **Done when:** nothing imports `browser_use` in the main app, and the 0.x patches and dependency are deleted.
 
+**Status, first half done:** eCan starts, loads its agents and, with both settings on, runs front desks and AI-driven
+nodes with `browser_use` blocked from import. Where it is installed, starting eCan no longer loads it.
+- `EC_Agent` is no longer a browser-use `Agent`. The 0.x model made at startup and for every agent was never read; gone.
+- Removed as unused: `selenium_use/`, `agent/prompts.py`, `cloud_agent_example.py`.
+- `tests/unit/test_front_desk_without_bu0.py` fails when another file starts importing it.
+
+**Second half: delete 0.x.** Not before all of these, because each still runs on it today:
+
+| Still on 0.x | What ends it |
+|---|---|
+| Front desks, while `ECAN_OWN_BROWSER_SESSION` is off by default | Step 3's live test on KEN, a clean week, then on by default |
+| AI-driven nodes, while `ECAN_BU1_SKILLS` is empty by default | Each skill compared on a real store, then `*` by default |
+| Cloud runs (`cloud_agent`, `passive_agent`) | 1.x in the cloud image |
+| Privacy strategies (`privacy_agent`) | A decision: port, or drop. No saved skill seen uses one |
+| MCP `in_browser_*` tools in "cdp" mode, `UnifiedBrowserManager`'s session | Port to `StoreBrowser`, or drop. The default mode is webdriver |
+
+Then the patches (`*_patch.py`), `bu0_controller()`, the 0.x adapters in `llm_utils.py`, `lambda_proxy_llm.py` and the
+dependency in `requirements*.txt` and `build_config.json` go together.
+
 ## The failed 1.x export
 
 It ended after 26 steps and 198 s with a 413 and no file downloaded, after a page command had timed out.

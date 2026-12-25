@@ -36,11 +36,6 @@ from agent.ec_skills.browser_node.config import (
 # BrowserSession id and shared so cleanup logic in this manager can
 # evict them when their underlying session goes away.
 # ─────────────────────────────────────────────────────────────────────
-try:
-    from agent.ec_skills.browser_use_extension.passive_agent import PassiveAgent  # noqa: F401
-except Exception:
-    pass
-
 _cached_passive_agents: dict[int, Any] = {}
 
 
