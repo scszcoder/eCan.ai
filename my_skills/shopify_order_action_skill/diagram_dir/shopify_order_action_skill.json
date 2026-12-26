@@ -1,0 +1,445 @@
+{
+  "skillId": "",
+  "skillName": "shopify_order_action",
+  "version": "1.0.0",
+  "lastModified": "2026-12-19T03:56:33.362024+00:00",
+  "workFlow": {
+    "nodes": [
+      {
+        "id": "start",
+        "type": "start",
+        "meta": {
+          "position": {
+            "x": 100.0,
+            "y": 200.0
+          }
+        },
+        "data": {
+          "title": "start",
+          "breakpoint": false,
+          "outputs": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      },
+      {
+        "id": "code_parse_request",
+        "type": "code",
+        "meta": {
+          "position": {
+            "x": 260.0,
+            "y": 200.0
+          }
+        },
+        "data": {
+          "title": "code_parse_request",
+          "breakpoint": false,
+          "inputsValues": {
+            "title": {
+              "type": "constant",
+              "content": "code_parse_request"
+            },
+            "script": {
+              "language": "python",
+              "content": "def main(state, *, runtime=None, store=None, **kwargs):\n    import re, time\n    state.setdefault('attributes', {})\n    attrs = state['attributes']\n    raw = attrs.get('current_invocation_input')\n    if not raw:\n        raw = state.get('input', '')\n    if isinstance(raw, dict):\n        raw = raw.get('text') or raw.get('message') or str(raw)\n    request_text = str(raw or '').strip()\n    attrs['order_action_request_text'] = request_text\n    attrs.pop('order_action', None)\n    attrs.pop('action_run_started', None)\n    attrs['order_action_error'] = ''\n\n    order_match = re.search(r'(?<!\\d)#?\\d{4,}(?!\\d)', request_text)\n    order = '#' + order_match.group(0).lstrip('#') if order_match else ''\n    action_patterns = [\n        ('cancel', r'(?<![A-Za-z])cancel(?:lation)?(?![A-Za-z])|取消'),\n        ('return', r'(?<![A-Za-z])return(?![A-Za-z])|退货'),\n        ('refund', r'(?<![A-Za-z])refund(?![A-Za-z])|退款')\n    ]\n    found = []\n    for action, pattern in action_patterns:\n        for match in re.finditer(pattern, request_text, flags=re.IGNORECASE):\n            found.append((match.start(), match.end(), action))\n    found.sort(key=lambda item: item[0])\n    error = ''\n    if not request_text:\n        error = 'Please provide an order and one action. Example: refund #1110 30% damaged in shipping.'\n    elif not order:\n        error = 'I could not find an order number with at least four digits. Example: refund #1110 full damaged in shipping.'\n    elif len(found) != 1:\n        error = 'Please specify exactly one action: cancel, return, or refund. Example: return #1110 damaged.'\n\n    action = found[0][2] if len(found) == 1 else ''\n    amount = None\n    amount_match = None\n    if not error and action in ('cancel', 'refund'):\n        amount_match = re.search(r'(?<![\\w])full(?![\\w])|全额|(?<!\\d)(\\d+(?:\\.\\d+)?)\\s*(%|percent\\b)', request_text, flags=re.IGNORECASE)\n        if amount_match:\n            token = amount_match.group(0)\n            if token.lower() == 'full' or token == '全额':\n                amount = 'full'\n            else:\n                number_match = re.search(r'\\d+(?:\\.\\d+)?', token)\n                try:\n                    percentage = float(number_match.group(0))\n                except Exception:\n                    percentage = 0\n                if percentage <= 0 or percentage > 100:\n                    error = 'The percentage must be greater than 0 and no more than 100. Example: refund #1110 30%.'\n                else:\n                    amount = str(int(percentage)) if percentage.is_integer() else str(percentage)\n        elif action == 'refund':\n            error = 'A refund needs an amount: full or a percentage from 1% to 100%. Example: refund #1110 30% damaged.'\n        else:\n            amount = 'full'\n    elif not error and action == 'return':\n        amount = None\n\n    if error:\n        attrs['order_action_error'] = error\n        attrs['reply'] = error\n        return state\n\n    # Build the optional reason by removing the order, the sole action, and a recognized amount token.\n    chars = list(request_text)\n    if order_match:\n        for i in range(order_match.start(), order_match.end()):\n            chars[i] = ' '\n    for i in range(found[0][0], found[0][1]):\n        chars[i] = ' '\n    if amount_match:\n        for i in range(amount_match.start(), amount_match.end()):\n            chars[i] = ' '\n    reason = re.sub(r'\\s+', ' ', ''.join(chars)).strip(' \\t\\r\\n,;:-')\n    parsed = {'order': order, 'action': action, 'amount': amount, 'reason': reason}\n\n    # Load owner label settings from the specified Store knowledge-base record.\n    label_cap = 15\n    default_services = ['USPS Ground Advantage', 'UPS Ground Saver', 'UPS Ground', 'FedEx Ground Economy', 'FedEx Home Delivery', 'FedEx Ground']\n    allowed_services = default_services\n    try:\n        from agent.ec_skills.ecom.store import Store, DEFAULT_TENANT\n        rec = Store(DEFAULT_TENANT).kb_get('owner_settings', 'ushooa_shopify_000', None) or {}\n        settings = rec.get('value') or {}\n        configured_cap = settings.get('label_max_total')\n        if configured_cap not in (None, ''):\n            label_cap = float(configured_cap)\n        configured_services = settings.get('label_services')\n        if configured_services not in (None, ''):\n            if isinstance(configured_services, str):\n                try:\n                    import json\n                    parsed_services = json.loads(configured_services)\n                    configured_services = parsed_services if isinstance(parsed_services, list) else [configured_services]\n                except Exception:\n                    configured_services = [s.strip() for s in configured_services.split(',') if s.strip()]\n            if isinstance(configured_services, (list, tuple)) and configured_services:\n                allowed_services = [str(s) for s in configured_services]\n    except Exception as exc:\n        # Missing KB details are handled using the specified defaults.\n        attrs['order_action_settings_note'] = 'Owner label settings lookup unavailable; specified defaults used: ' + str(exc)\n\n    attrs['order_action'] = parsed\n    attrs['action_run_started'] = time.time()\n    amount_text = 'none (return)' if action == 'return' else ('full: the whole refundable amount, items + shipping + tax' if amount == 'full' else str(amount) + '% of the order total paid')\n    attrs['current_invocation_input'] = '\\n'.join([\n        'Order: ' + order,\n        'Action: ' + action,\n        'Refund amount: ' + amount_text,\n        'Reason: ' + (reason or '(not specified)'),\n        'Notify customer: yes',\n        'Return label cap (USD): ' + str(label_cap),\n        'Allowed return label services: ' + ', '.join(allowed_services)\n    ])\n    return state"
+            }
+          },
+          "inputs": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              }
+            }
+          },
+          "outputs": {
+            "type": "object",
+            "properties": {
+              "result": {
+                "type": "object",
+                "description": "Node execution result"
+              },
+              "condition": {
+                "type": "boolean",
+                "description": "Node execution condition"
+              },
+              "resolved": {
+                "type": "boolean",
+                "description": "Node execution resolved status"
+              },
+              "case": {
+                "type": "string",
+                "description": "Node execution case"
+              }
+            }
+          },
+          "script": {
+            "language": "python",
+            "content": "def main(state, *, runtime=None, store=None, **kwargs):\n    import re, time\n    state.setdefault('attributes', {})\n    attrs = state['attributes']\n    raw = attrs.get('current_invocation_input')\n    if not raw:\n        raw = state.get('input', '')\n    if isinstance(raw, dict):\n        raw = raw.get('text') or raw.get('message') or str(raw)\n    request_text = str(raw or '').strip()\n    attrs['order_action_request_text'] = request_text\n    attrs.pop('order_action', None)\n    attrs.pop('action_run_started', None)\n    attrs['order_action_error'] = ''\n\n    order_match = re.search(r'(?<!\\d)#?\\d{4,}(?!\\d)', request_text)\n    order = '#' + order_match.group(0).lstrip('#') if order_match else ''\n    action_patterns = [\n        ('cancel', r'(?<![A-Za-z])cancel(?:lation)?(?![A-Za-z])|取消'),\n        ('return', r'(?<![A-Za-z])return(?![A-Za-z])|退货'),\n        ('refund', r'(?<![A-Za-z])refund(?![A-Za-z])|退款')\n    ]\n    found = []\n    for action, pattern in action_patterns:\n        for match in re.finditer(pattern, request_text, flags=re.IGNORECASE):\n            found.append((match.start(), match.end(), action))\n    found.sort(key=lambda item: item[0])\n    error = ''\n    if not request_text:\n        error = 'Please provide an order and one action. Example: refund #1110 30% damaged in shipping.'\n    elif not order:\n        error = 'I could not find an order number with at least four digits. Example: refund #1110 full damaged in shipping.'\n    elif len(found) != 1:\n        error = 'Please specify exactly one action: cancel, return, or refund. Example: return #1110 damaged.'\n\n    action = found[0][2] if len(found) == 1 else ''\n    amount = None\n    amount_match = None\n    if not error and action in ('cancel', 'refund'):\n        amount_match = re.search(r'(?<![\\w])full(?![\\w])|全额|(?<!\\d)(\\d+(?:\\.\\d+)?)\\s*(%|percent\\b)', request_text, flags=re.IGNORECASE)\n        if amount_match:\n            token = amount_match.group(0)\n            if token.lower() == 'full' or token == '全额':\n                amount = 'full'\n            else:\n                number_match = re.search(r'\\d+(?:\\.\\d+)?', token)\n                try:\n                    percentage = float(number_match.group(0))\n                except Exception:\n                    percentage = 0\n                if percentage <= 0 or percentage > 100:\n                    error = 'The percentage must be greater than 0 and no more than 100. Example: refund #1110 30%.'\n                else:\n                    amount = str(int(percentage)) if percentage.is_integer() else str(percentage)\n        elif action == 'refund':\n            error = 'A refund needs an amount: full or a percentage from 1% to 100%. Example: refund #1110 30% damaged.'\n        else:\n            amount = 'full'\n    elif not error and action == 'return':\n        amount = None\n\n    if error:\n        attrs['order_action_error'] = error\n        attrs['reply'] = error\n        return state\n\n    # Build the optional reason by removing the order, the sole action, and a recognized amount token.\n    chars = list(request_text)\n    if order_match:\n        for i in range(order_match.start(), order_match.end()):\n            chars[i] = ' '\n    for i in range(found[0][0], found[0][1]):\n        chars[i] = ' '\n    if amount_match:\n        for i in range(amount_match.start(), amount_match.end()):\n            chars[i] = ' '\n    reason = re.sub(r'\\s+', ' ', ''.join(chars)).strip(' \\t\\r\\n,;:-')\n    parsed = {'order': order, 'action': action, 'amount': amount, 'reason': reason}\n\n    # Load owner label settings from the specified Store knowledge-base record.\n    label_cap = 15\n    default_services = ['USPS Ground Advantage', 'UPS Ground Saver', 'UPS Ground', 'FedEx Ground Economy', 'FedEx Home Delivery', 'FedEx Ground']\n    allowed_services = default_services\n    try:\n        from agent.ec_skills.ecom.store import Store, DEFAULT_TENANT\n        rec = Store(DEFAULT_TENANT).kb_get('owner_settings', 'ushooa_shopify_000', None) or {}\n        settings = rec.get('value') or {}\n        configured_cap = settings.get('label_max_total')\n        if configured_cap not in (None, ''):\n            label_cap = float(configured_cap)\n        configured_services = settings.get('label_services')\n        if configured_services not in (None, ''):\n            if isinstance(configured_services, str):\n                try:\n                    import json\n                    parsed_services = json.loads(configured_services)\n                    configured_services = parsed_services if isinstance(parsed_services, list) else [configured_services]\n                except Exception:\n                    configured_services = [s.strip() for s in configured_services.split(',') if s.strip()]\n            if isinstance(configured_services, (list, tuple)) and configured_services:\n                allowed_services = [str(s) for s in configured_services]\n    except Exception as exc:\n        # Missing KB details are handled using the specified defaults.\n        attrs['order_action_settings_note'] = 'Owner label settings lookup unavailable; specified defaults used: ' + str(exc)\n\n    attrs['order_action'] = parsed\n    attrs['action_run_started'] = time.time()\n    amount_text = 'none (return)' if action == 'return' else ('full: the whole refundable amount, items + shipping + tax' if amount == 'full' else str(amount) + '% of the order total paid')\n    attrs['current_invocation_input'] = '\\n'.join([\n        'Order: ' + order,\n        'Action: ' + action,\n        'Refund amount: ' + amount_text,\n        'Reason: ' + (reason or '(not specified)'),\n        'Notify customer: yes',\n        'Return label cap (USD): ' + str(label_cap),\n        'Allowed return label services: ' + ', '.join(allowed_services)\n    ])\n    return state"
+          }
+        }
+      },
+      {
+        "id": "condition_request_ok",
+        "type": "condition",
+        "meta": {
+          "position": {
+            "x": 520.0,
+            "y": 200.0
+          }
+        },
+        "data": {
+          "title": "condition_request_ok",
+          "breakpoint": false,
+          "conditions": [
+            {
+              "key": "if_branch",
+              "value": {
+                "mode": "custom",
+                "expr": "not (attributes.get(\"order_action_error\") or \"\")"
+              }
+            },
+            {
+              "key": "else_branch",
+              "value": {}
+            }
+          ],
+          "config": {
+            "conditions": [
+              {
+                "key": "if_request_ok",
+                "value": {
+                  "mode": "custom",
+                  "expr": "not state.get('attributes', {}).get('order_action_error', '')"
+                }
+              },
+              {
+                "key": "else_request_invalid",
+                "value": {}
+              }
+            ]
+          },
+          "outputs": {
+            "type": "object",
+            "properties": {
+              "result": {
+                "type": "object",
+                "description": "Node execution result"
+              },
+              "condition": {
+                "type": "boolean",
+                "description": "Node execution condition"
+              },
+              "resolved": {
+                "type": "boolean",
+                "description": "Node execution resolved status"
+              },
+              "case": {
+                "type": "string",
+                "description": "Node execution case"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "browser_automation_shopify_order_action",
+        "type": "browser-automation",
+        "meta": {
+          "position": {
+            "x": 910.0,
+            "y": 200.0
+          }
+        },
+        "data": {
+          "title": "browser_automation_shopify_order_action",
+          "breakpoint": false,
+          "inputsValues": {
+            "title": {
+              "type": "constant",
+              "content": "browser_automation_shopify_order_action"
+            },
+            "tool": {
+              "type": "constant",
+              "content": "browser-use"
+            },
+            "browser": {
+              "type": "constant",
+              "content": "fingerprint"
+            },
+            "browserProfileId": {
+              "type": "constant",
+              "content": "shopify_ushooa"
+            },
+            "browserDriver": {
+              "type": "constant",
+              "content": "native"
+            },
+            "cdpPort": {
+              "type": "constant",
+              "content": ""
+            },
+            "shopName": {
+              "type": "constant",
+              "content": "shopify"
+            },
+            "customShopName": {
+              "type": "constant",
+              "content": ""
+            },
+            "maxSteps": {
+              "type": "constant",
+              "content": 70
+            },
+            "timeout_seconds": {
+              "type": "constant",
+              "content": 1200
+            },
+            "temperature": {
+              "type": "constant",
+              "content": 0.3
+            },
+            "useThinking": {
+              "type": "constant",
+              "content": false
+            },
+            "profile": {
+              "type": "constant",
+              "content": ""
+            },
+            "modelName": {
+              "type": "constant",
+              "content": "gpt-6-luna"
+            },
+            "systemPrompt": {
+              "type": "template",
+              "content": "You are a careful Shopify order-action browser sub-agent. Background: the store owner authorized this workflow to perform exactly one clearly parsed cancellation, return, or refund on one Shopify order. Goals: verify the named order, perform only the requested permitted action, verify the outcome, and return accurate structured evidence. Guidelines: observe the page before acting; verify each important page state; keep customer notification enabled; report the exact final amount or label price shown; work from Current Invocation Input. Rules: touch only the named order; never alter other records or settings; never enter a password; never solve CAPTCHA or human verification; click each final action button at most once; do not retry indefinitely. Exceptions: stop on login, two-step verification, CAPTCHA, access denial, invalid fulfillment state, or an over-cap label; record the reason and any human intervention needed in the result. Instructions: follow the action-specific rules in the user prompt, verify the order number before any change, and return the requested JSON only. Examples: a fulfilled order requested for cancellation returns not_allowed without changes; an eligible return whose cheapest allowed service exceeds the supplied owner cap returns over_cap without buying a label. Output format: one JSON object with order_id, action, status, amount, service, label_total, tracking_number, recipient, product_en, product_zh, qty, and reason."
+            },
+            "prompt": {
+              "type": "template",
+              "content": "Goal: safely perform and verify the owner-authorized action on exactly one verified Shopify order, and report its result without acting on any other record.\n\nYou act on ONE order of the Shopify store ushooa (https://admin.shopify.com/store/ushooa) in the store's signed-in browser. Use the order, action, amount, reason, owner-configured return-label cap, and allowed services in the Current Invocation Input below.\n\nHARD RULES\n- Touch only the named order. Never change another order, product, customer, setting, or payout.\n- Stop at once on a login page, two-step verification, CAPTCHA, human verification, or access-denied page. Type nothing and never enter a password. Return status stopped.\n- Navigate to https://admin.shopify.com/store/ushooa/orders, search for the specified order number, open it from Shopify's own list, and verify the displayed order number matches before doing anything.\n- Keep “Send a notification to the customer” checked on every form.\n- Read the exact amount on the final button or summary before clicking and report it.\n- Each final button (Cancel order, Refund $..., Create return, Buy return label) may be clicked at most once. After a click, wait and inspect the resulting order/timeline before deciding what happened. Never retry indefinitely.\n- If the site fails to load after several waits and one reload, return failed with the page error and do not keep retrying.\n\nCANCEL\n- Only cancel an unfulfilled order. If fulfilled or partly fulfilled, make no change and return not_allowed with the reason.\n- Use More actions > Cancel order. Refund to the original payment method. For full, select the full amount Shopify offers. For N%, calculate N% of the order total, rounded down to the cent, and enter it; do not exceed the refundable amount. Restock the items.\n- Use reason Other, or Customer changed/canceled order when the request says so. Set the staff note to the request reason. Keep customer notification enabled. Read the amount, then click Cancel order once and verify the result.\n\nRETURN\n- Only create a return for a fulfilled order; otherwise do nothing and return not_allowed.\n- Use Return / Create return (in More actions if needed), selecting every item and all quantities. Choose Damaged if the request says damaged; otherwise Other. Do not issue a refund.\n- Create a Shopify Shipping return label using the cheapest eligible ground saver / ground economy service from the allowed services listed in Current Invocation Input. Inspect every carrier tab, hidden option, and Show more option before choosing. Do not choose Priority, Express, or a faster service; do not add insurance, signature, or other extras. The owner-configured cap in Current Invocation Input is authoritative: do not substitute any hardcoded cap. If no eligible service is at or below that cap, do not buy the label; return over_cap with the available price/service details.\n- Keep customer notification enabled. Create the return once. After the return is created, open the numbered return-label PDF button (for example, Print 1 return label or Download 1 label). Shopify may open it in a new tab: leave that tab open, do not print, and do not close it.\n\nREFUND\n- Use More actions or the Refund button. For full, refund everything refundable, including items and full shipping. For N%, enter N% of the order total paid rounded down to the cent. Never exceed Shopify's refundable amount. If the requested percentage amount exceeds what is refundable, do not submit; return failed and explain the mismatch.\n- Do not restock unless the request explicitly says restock. Use the request reason. Keep customer notification enabled. Read the exact amount, click Refund $X once, then verify Refunded or Partially refunded and the amount.\n\nWhen blocked or uncertain, stop safely, preserve the order, and explain the issue and any human intervention needed in the reason field. Do not report success unless the Shopify page verifies it.\n\nReturn ONLY this JSON object (no markdown): {\"order_id\":\"#1110\",\"action\":\"cancel|return|refund\",\"status\":\"done|not_allowed|over_cap|stopped|failed\",\"amount\":\"\",\"service\":\"\",\"label_total\":\"\",\"tracking_number\":\"\",\"recipient\":\"\",\"product_en\":\"\",\"product_zh\":\"\",\"qty\":1,\"reason\":\"\"}. Replace values with the actual order and observed result. product_zh should be a short Chinese item name; recipient is the ship-to name shown on the order."
+            },
+            "promptSelection": {
+              "content": "pr-99ad49"
+            },
+            "modelProvider": {
+              "type": "constant",
+              "content": "ecanai"
+            }
+          },
+          "inputs": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "browser": {
+                "type": "string"
+              },
+              "browserProfileId": {
+                "type": "string"
+              },
+              "browserDriver": {
+                "type": "string"
+              },
+              "cdpPort": {
+                "type": "string"
+              },
+              "shopName": {
+                "type": "string"
+              },
+              "customShopName": {
+                "type": "string"
+              },
+              "maxSteps": {
+                "type": "object"
+              },
+              "timeout_seconds": {
+                "type": "object"
+              },
+              "temperature": {
+                "type": "number"
+              },
+              "useThinking": {
+                "type": "boolean"
+              },
+              "profile": {
+                "type": "string"
+              },
+              "modelName": {
+                "type": "string"
+              },
+              "systemPrompt": {
+                "type": "string"
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "promptSelection": {
+                "type": "object"
+              },
+              "modelProvider": {
+                "type": "string"
+              }
+            }
+          },
+          "outputs": {
+            "type": "object",
+            "properties": {
+              "result": {
+                "type": "object",
+                "description": "Node execution result"
+              },
+              "condition": {
+                "type": "boolean",
+                "description": "Node execution condition"
+              },
+              "resolved": {
+                "type": "boolean",
+                "description": "Node execution resolved status"
+              },
+              "case": {
+                "type": "string",
+                "description": "Node execution case"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "code_finish_order_action",
+        "type": "code",
+        "meta": {
+          "position": {
+            "x": 1170.0,
+            "y": 200.0
+          }
+        },
+        "data": {
+          "title": "code_finish_order_action",
+          "breakpoint": false,
+          "inputsValues": {
+            "title": {
+              "type": "constant",
+              "content": "code_finish_order_action"
+            },
+            "script": {
+              "language": "python",
+              "content": "def main(state, *, runtime=None, store=None, **kwargs):\n    import os, json, re, shutil, time\n    from datetime import datetime\n    attrs = state.setdefault('attributes', {})\n    request_text = attrs.get('order_action_request_text', '')\n    parsed = attrs.get('order_action') or {}\n    browser_raw = None\n    try:\n        browser_raw = state.get('tool_result', {}).get('browser_automation_shopify_order_action', {}).get('final')\n    except Exception:\n        browser_raw = None\n    result = {}\n    if browser_raw is not None:\n        if isinstance(browser_raw, dict):\n            result = browser_raw\n        else:\n            text = str(browser_raw).strip()\n            match = re.search(r'\\{.*\\}', text, flags=re.DOTALL)\n            if match:\n                try:\n                    result = json.loads(match.group(0))\n                except Exception:\n                    result = {'status': 'failed', 'reason': 'Could not parse the browser result: ' + text[:1000]}\n            else:\n                result = {'status': 'failed', 'reason': 'Browser returned no JSON result: ' + text[:1000]}\n    else:\n        result = {'order_id': parsed.get('order', ''), 'action': parsed.get('action', ''), 'status': 'invalid_request', 'amount': '', 'service': '', 'label_total': '', 'tracking_number': '', 'recipient': '', 'product_en': '', 'product_zh': '', 'qty': 1, 'reason': attrs.get('order_action_error', 'Request was not sent to Shopify because it was invalid.')}\n\n    now = datetime.now()\n    day = now.strftime('%Y-%m-%d')\n    stamp = now.strftime('%Y%m%d')\n    file_path = ''\n    label_error = ''\n    if parsed.get('action') == 'return' and result.get('status') == 'done':\n        try:\n            from agent.ec_skills.label_utils.pdf_tabs import save_pdf_tabs\n            from agent.ec_skills.label_utils.match_pdfs import match_label_pdfs\n            from config.app_info import app_info\n            evidence_dir = os.path.join(app_info.appdata_path, 'daily_work', 'D' + stamp, 'shopify')\n            os.makedirs(evidence_dir, exist_ok=True)\n            saved = save_pdf_tabs('shopify_ushooa', evidence_dir, skip_hosts=('admin.shopify.com',))\n            order_id = result.get('order_id') or parsed.get('order')\n            matched_pdfs, unmatched_pdfs = match_label_pdfs(evidence_dir, float(attrs.get('action_run_started') or time.time()), [{'order_id': order_id, 'tracking_number': result.get('tracking_number', ''), 'recipient': result.get('recipient', '')}])\n            source = matched_pdfs.get(order_id)\n            if not source:\n                raise FileNotFoundError('No matching return-label PDF was found for order ' + str(order_id) + '.')\n            digits = re.sub(r'\\D', '', str(parsed.get('order', '')))\n            last4 = digits[-4:] if digits else 'unknown'\n            recipient_compact = re.sub(r'\\s+', '', str(result.get('recipient', ''))) or 'UnknownRecipient'\n            product_zh = re.sub(r'[\\\\/:*?\"<>|]', '_', str(result.get('product_zh', '商品'))) or '商品'\n            try:\n                qty = int(result.get('qty') or 1)\n            except Exception:\n                qty = 1\n            dest_dir = os.path.join('C:/shopify/ushooa/shipping/returns', day)\n            os.makedirs(dest_dir, exist_ok=True)\n            filename = '{}x{}_{}_{}_return.pdf'.format(product_zh, qty, recipient_compact, last4)\n            file_path = os.path.join(dest_dir, filename)\n            shutil.copy2(source, file_path)\n        except Exception as exc:\n            label_error = 'Return completed, but label evidence could not be saved or matched: ' + str(exc)\n            result['label_file_error'] = label_error\n\n    report_dir = os.path.join('C:/reports/shopify/ushooa', day)\n    os.makedirs(report_dir, exist_ok=True)\n    report_path = os.path.join(report_dir, 'order_actions.json')\n    report = []\n    if os.path.isfile(report_path):\n        try:\n            with open(report_path, 'r', encoding='utf-8') as f:\n                existing_report = json.load(f)\n            if isinstance(existing_report, list):\n                report = existing_report\n            elif isinstance(existing_report, dict) and isinstance(existing_report.get('order_actions'), list):\n                report = existing_report['order_actions']\n        except Exception:\n            report = []\n    record = {\n        'time': now.isoformat(timespec='seconds'),\n        'request': request_text,\n        'parsed_request': parsed,\n        'result': result,\n        'file': file_path or None\n    }\n    action = parsed.get('action') or result.get('action') or 'request'\n    order = parsed.get('order') or result.get('order_id') or 'unknown order'\n    status = result.get('status', 'failed')\n    amount = result.get('amount') or ('label ' + str(result.get('label_total')) if result.get('label_total') else 'amount not reported')\n    subject = 'Shopify ushooa order action: {} {} {} {}'.format(action, order, status, amount)\n    lines = [\n        'Shopify ushooa order action result',\n        'Action: ' + str(action),\n        'Order: ' + str(order),\n        'Status: ' + str(status),\n        'Amount: ' + str(result.get('amount') or 'not reported'),\n        'Reason: ' + str(result.get('reason') or attrs.get('order_action_error') or 'None reported'),\n        'Return label service: ' + str(result.get('service') or 'not applicable'),\n        'Return label total: ' + str(result.get('label_total') or 'not applicable'),\n        'Label file: ' + (file_path or label_error or 'not applicable'),\n        'Request: ' + str(request_text)\n    ]\n    body = '\\n'.join(lines)\n    email_sent = False\n    email_error = ''\n    try:\n        from app_context import AppContext\n        from agent.cloud_api.cloud_api import send_email_to_cloud\n        from agent.mcp.server.messaging.messaging_tools import _get_session_and_token\n        session, token, _ = _get_session_and_token(AppContext.get_main_window())\n        email_response = send_email_to_cloud(session, token, {'to': 'scszsj@gmail.com', 'subject': subject, 'bodyText': body}, None)\n        email_sent = bool(email_response and email_response.get('success'))\n        if not email_sent:\n            email_error = 'Email service did not confirm delivery.'\n    except Exception as exc:\n        email_error = str(exc)\n    record['email_sent'] = email_sent\n    if email_error:\n        record['email_error'] = email_error\n    report.append(record)\n    try:\n        with open(report_path, 'w', encoding='utf-8') as f:\n            json.dump(report, f, ensure_ascii=False, indent=2)\n    except Exception as exc:\n        attrs['order_action_report_error'] = str(exc)\n\n    if attrs.get('order_action_error'):\n        reply = attrs['order_action_error']\n    else:\n        action_label = str(action).capitalize()\n        if status == 'done':\n            if action == 'return':\n                reply = 'Return created for {}. Label: {}.'.format(order, file_path if file_path else (label_error or 'label evidence could not be saved'))\n            else:\n                reply = '{} completed for {}; amount: {}.'.format(action_label, order, result.get('amount') or 'not reported')\n        elif status == 'not_allowed':\n            reply = '{} was not performed for {}: {}.'.format(action_label, order, result.get('reason') or 'the order state does not allow this action')\n        elif status == 'over_cap':\n            reply = 'Return label was not purchased for {} because the available label exceeds the owner-configured cap: {}.'.format(order, result.get('reason') or result.get('label_total') or 'price not reported')\n        elif status == 'stopped':\n            reply = '{} was stopped for {}: {}.'.format(action_label, order, result.get('reason') or 'Shopify requires human intervention')\n        else:\n            reply = '{} was not completed for {}: {}.'.format(action_label, order, result.get('reason') or 'the Shopify action could not be verified')\n    attrs['reply'] = reply\n    attrs['order_action_result'] = result\n    attrs['order_action_report_path'] = report_path\n    attrs['order_action_email_sent'] = email_sent\n    return state"
+            }
+          },
+          "inputs": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              }
+            }
+          },
+          "outputs": {
+            "type": "object",
+            "properties": {
+              "result": {
+                "type": "object",
+                "description": "Node execution result"
+              },
+              "condition": {
+                "type": "boolean",
+                "description": "Node execution condition"
+              },
+              "resolved": {
+                "type": "boolean",
+                "description": "Node execution resolved status"
+              },
+              "case": {
+                "type": "string",
+                "description": "Node execution case"
+              }
+            }
+          },
+          "script": {
+            "language": "python",
+            "content": "def main(state, *, runtime=None, store=None, **kwargs):\n    import os, json, re, shutil, time\n    from datetime import datetime\n    attrs = state.setdefault('attributes', {})\n    request_text = attrs.get('order_action_request_text', '')\n    parsed = attrs.get('order_action') or {}\n    browser_raw = None\n    try:\n        browser_raw = state.get('tool_result', {}).get('browser_automation_shopify_order_action', {}).get('final')\n    except Exception:\n        browser_raw = None\n    result = {}\n    if browser_raw is not None:\n        if isinstance(browser_raw, dict):\n            result = browser_raw\n        else:\n            text = str(browser_raw).strip()\n            match = re.search(r'\\{.*\\}', text, flags=re.DOTALL)\n            if match:\n                try:\n                    result = json.loads(match.group(0))\n                except Exception:\n                    result = {'status': 'failed', 'reason': 'Could not parse the browser result: ' + text[:1000]}\n            else:\n                result = {'status': 'failed', 'reason': 'Browser returned no JSON result: ' + text[:1000]}\n    else:\n        result = {'order_id': parsed.get('order', ''), 'action': parsed.get('action', ''), 'status': 'invalid_request', 'amount': '', 'service': '', 'label_total': '', 'tracking_number': '', 'recipient': '', 'product_en': '', 'product_zh': '', 'qty': 1, 'reason': attrs.get('order_action_error', 'Request was not sent to Shopify because it was invalid.')}\n\n    now = datetime.now()\n    day = now.strftime('%Y-%m-%d')\n    stamp = now.strftime('%Y%m%d')\n    file_path = ''\n    label_error = ''\n    if parsed.get('action') == 'return' and result.get('status') == 'done':\n        try:\n            from agent.ec_skills.label_utils.pdf_tabs import save_pdf_tabs\n            from agent.ec_skills.label_utils.match_pdfs import match_label_pdfs\n            from config.app_info import app_info\n            evidence_dir = os.path.join(app_info.appdata_path, 'daily_work', 'D' + stamp, 'shopify')\n            os.makedirs(evidence_dir, exist_ok=True)\n            saved = save_pdf_tabs('shopify_ushooa', evidence_dir, skip_hosts=('admin.shopify.com',))\n            order_id = result.get('order_id') or parsed.get('order')\n            matched_pdfs, unmatched_pdfs = match_label_pdfs(evidence_dir, float(attrs.get('action_run_started') or time.time()), [{'order_id': order_id, 'tracking_number': result.get('tracking_number', ''), 'recipient': result.get('recipient', '')}])\n            source = matched_pdfs.get(order_id)\n            if not source:\n                raise FileNotFoundError('No matching return-label PDF was found for order ' + str(order_id) + '.')\n            digits = re.sub(r'\\D', '', str(parsed.get('order', '')))\n            last4 = digits[-4:] if digits else 'unknown'\n            recipient_compact = re.sub(r'\\s+', '', str(result.get('recipient', ''))) or 'UnknownRecipient'\n            product_zh = re.sub(r'[\\\\/:*?\"<>|]', '_', str(result.get('product_zh', '商品'))) or '商品'\n            try:\n                qty = int(result.get('qty') or 1)\n            except Exception:\n                qty = 1\n            dest_dir = os.path.join('C:/shopify/ushooa/shipping/returns', day)\n            os.makedirs(dest_dir, exist_ok=True)\n            filename = '{}x{}_{}_{}_return.pdf'.format(product_zh, qty, recipient_compact, last4)\n            file_path = os.path.join(dest_dir, filename)\n            shutil.copy2(source, file_path)\n        except Exception as exc:\n            label_error = 'Return completed, but label evidence could not be saved or matched: ' + str(exc)\n            result['label_file_error'] = label_error\n\n    report_dir = os.path.join('C:/reports/shopify/ushooa', day)\n    os.makedirs(report_dir, exist_ok=True)\n    report_path = os.path.join(report_dir, 'order_actions.json')\n    report = []\n    if os.path.isfile(report_path):\n        try:\n            with open(report_path, 'r', encoding='utf-8') as f:\n                existing_report = json.load(f)\n            if isinstance(existing_report, list):\n                report = existing_report\n            elif isinstance(existing_report, dict) and isinstance(existing_report.get('order_actions'), list):\n                report = existing_report['order_actions']\n        except Exception:\n            report = []\n    record = {\n        'time': now.isoformat(timespec='seconds'),\n        'request': request_text,\n        'parsed_request': parsed,\n        'result': result,\n        'file': file_path or None\n    }\n    action = parsed.get('action') or result.get('action') or 'request'\n    order = parsed.get('order') or result.get('order_id') or 'unknown order'\n    status = result.get('status', 'failed')\n    amount = result.get('amount') or ('label ' + str(result.get('label_total')) if result.get('label_total') else 'amount not reported')\n    subject = 'Shopify ushooa order action: {} {} {} {}'.format(action, order, status, amount)\n    lines = [\n        'Shopify ushooa order action result',\n        'Action: ' + str(action),\n        'Order: ' + str(order),\n        'Status: ' + str(status),\n        'Amount: ' + str(result.get('amount') or 'not reported'),\n        'Reason: ' + str(result.get('reason') or attrs.get('order_action_error') or 'None reported'),\n        'Return label service: ' + str(result.get('service') or 'not applicable'),\n        'Return label total: ' + str(result.get('label_total') or 'not applicable'),\n        'Label file: ' + (file_path or label_error or 'not applicable'),\n        'Request: ' + str(request_text)\n    ]\n    body = '\\n'.join(lines)\n    email_sent = False\n    email_error = ''\n    try:\n        from app_context import AppContext\n        from agent.cloud_api.cloud_api import send_email_to_cloud\n        from agent.mcp.server.messaging.messaging_tools import _get_session_and_token\n        session, token, _ = _get_session_and_token(AppContext.get_main_window())\n        email_response = send_email_to_cloud(session, token, {'to': 'scszsj@gmail.com', 'subject': subject, 'bodyText': body}, None)\n        email_sent = bool(email_response and email_response.get('success'))\n        if not email_sent:\n            email_error = 'Email service did not confirm delivery.'\n    except Exception as exc:\n        email_error = str(exc)\n    record['email_sent'] = email_sent\n    if email_error:\n        record['email_error'] = email_error\n    report.append(record)\n    try:\n        with open(report_path, 'w', encoding='utf-8') as f:\n            json.dump(report, f, ensure_ascii=False, indent=2)\n    except Exception as exc:\n        attrs['order_action_report_error'] = str(exc)\n\n    if attrs.get('order_action_error'):\n        reply = attrs['order_action_error']\n    else:\n        action_label = str(action).capitalize()\n        if status == 'done':\n            if action == 'return':\n                reply = 'Return created for {}. Label: {}.'.format(order, file_path if file_path else (label_error or 'label evidence could not be saved'))\n            else:\n                reply = '{} completed for {}; amount: {}.'.format(action_label, order, result.get('amount') or 'not reported')\n        elif status == 'not_allowed':\n            reply = '{} was not performed for {}: {}.'.format(action_label, order, result.get('reason') or 'the order state does not allow this action')\n        elif status == 'over_cap':\n            reply = 'Return label was not purchased for {} because the available label exceeds the owner-configured cap: {}.'.format(order, result.get('reason') or result.get('label_total') or 'price not reported')\n        elif status == 'stopped':\n            reply = '{} was stopped for {}: {}.'.format(action_label, order, result.get('reason') or 'Shopify requires human intervention')\n        else:\n            reply = '{} was not completed for {}: {}.'.format(action_label, order, result.get('reason') or 'the Shopify action could not be verified')\n    attrs['reply'] = reply\n    attrs['order_action_result'] = result\n    attrs['order_action_report_path'] = report_path\n    attrs['order_action_email_sent'] = email_sent\n    return state"
+          }
+        }
+      },
+      {
+        "id": "end",
+        "type": "end",
+        "meta": {
+          "position": {
+            "x": 1430.0,
+            "y": 200.0
+          }
+        },
+        "data": {
+          "title": "end",
+          "breakpoint": false,
+          "data": {
+            "inputsValues": {}
+          },
+          "inputs": {
+            "type": "object",
+            "properties": {}
+          },
+          "inputsValues": {}
+        }
+      }
+    ],
+    "edges": [
+      {
+        "sourceNodeID": "start",
+        "targetNodeID": "code_parse_request"
+      },
+      {
+        "sourceNodeID": "code_parse_request",
+        "targetNodeID": "condition_request_ok"
+      },
+      {
+        "sourceNodeID": "condition_request_ok",
+        "targetNodeID": "browser_automation_shopify_order_action",
+        "sourcePortID": "if_branch"
+      },
+      {
+        "sourceNodeID": "condition_request_ok",
+        "targetNodeID": "code_finish_order_action",
+        "sourcePortID": "else_branch"
+      },
+      {
+        "sourceNodeID": "browser_automation_shopify_order_action",
+        "targetNodeID": "code_finish_order_action"
+      },
+      {
+        "sourceNodeID": "code_finish_order_action",
+        "targetNodeID": "end"
+      }
+    ]
+  },
+  "mode": "development",
+  "run_mode": "developing",
+  "config": {
+    "skill_mapping": {
+      "developing": "",
+      "released": "",
+      "event_data_mapping": ""
+    },
+    "nodes": {},
+    "run_in_cloud": false
+  },
+  "schemaVersion": "1.0.1",
+  "run_in_cloud": false,
+  "hybrid_cloud_mode": false,
+  "local_helper_skill_id": "",
+  "local_helper_machine": "",
+  "local_helper_skill_name": ""
+}

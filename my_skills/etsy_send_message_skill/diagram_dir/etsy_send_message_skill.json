@@ -1,0 +1,451 @@
+{
+  "skillId": "",
+  "skillName": "etsy_send_message",
+  "version": "1.0.0",
+  "lastModified": "2026-12-22T05:21:10.004606+00:00",
+  "workFlow": {
+    "nodes": [
+      {
+        "id": "start",
+        "type": "start",
+        "meta": {
+          "position": {
+            "x": 100.0,
+            "y": 200.0
+          }
+        },
+        "data": {
+          "title": "start",
+          "breakpoint": false,
+          "outputs": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      },
+      {
+        "id": "code_parse_input",
+        "type": "code",
+        "meta": {
+          "position": {
+            "x": 260.0,
+            "y": 200.0
+          }
+        },
+        "data": {
+          "title": "code_parse_input",
+          "breakpoint": false,
+          "inputsValues": {
+            "title": {
+              "type": "constant",
+              "content": "code_parse_input"
+            },
+            "script": {
+              "language": "python",
+              "content": "def main(state, *, runtime=None, store=None, **kwargs):\n    import re\n    attrs = state.setdefault(\"attributes\", {})\n    raw = attrs.get(\"current_invocation_input\")\n    if raw is None:\n        raw = state.get(\"input\")\n    if raw is None:\n        raw = state.get(\"human_text\")\n    if raw is None:\n        raw = state.get(\"tool_input\", {}).get(\"input\", \"\")\n    if isinstance(raw, dict):\n        raw = raw.get(\"text\", raw.get(\"content\", \"\"))\n    raw = str(raw or \"\")\n\n    buyer_match = re.search(r\"(?m)^buyer:[ \\t]*(.*)$\", raw)\n    buyer = buyer_match.group(1).strip() if buyer_match else \"\"\n    message_match = re.search(r\"(?m)^message:\", raw)\n    message = \"\"\n    if message_match:\n        message = raw[message_match.end():]\n        # The first single space or tab after the label is the field separator;\n        # all remaining characters, including line breaks and trailing spaces, are preserved.\n        if message.startswith(\" \") or message.startswith(\"\\t\"):\n            message = message[1:]\n\n    attrs[\"buyer\"] = buyer\n    attrs[\"approved_message\"] = message\n    attrs[\"send_valid\"] = bool(buyer and message.strip())\n    if not attrs[\"send_valid\"]:\n        missing = []\n        if not buyer:\n            missing.append(\"buyer\")\n        if not message.strip():\n            missing.append(\"message\")\n        attrs[\"send_error\"] = \"Missing required chat field(s): \" + \", \".join(missing)\n        attrs[\"send_outcome\"] = {\n            \"sent\": False,\n            \"buyer\": buyer,\n            \"conversation_url\": \"\",\n            \"last_buyer_message\": \"\",\n            \"error\": attrs[\"send_error\"],\n            \"outcome\": \"not_sent\"\n        }\n    else:\n        attrs.pop(\"send_error\", None)\n        attrs[\"current_invocation_input\"] = \"buyer: \" + buyer + \"\\nmessage: \" + message\n    return state"
+            }
+          },
+          "inputs": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              }
+            }
+          },
+          "outputs": {
+            "type": "object",
+            "properties": {
+              "result": {
+                "type": "object",
+                "description": "Node execution result"
+              },
+              "condition": {
+                "type": "boolean",
+                "description": "Node execution condition"
+              },
+              "resolved": {
+                "type": "boolean",
+                "description": "Node execution resolved status"
+              },
+              "case": {
+                "type": "string",
+                "description": "Node execution case"
+              }
+            }
+          },
+          "script": {
+            "language": "python",
+            "content": "def main(state, *, runtime=None, store=None, **kwargs):\n    import re\n    attrs = state.setdefault(\"attributes\", {})\n    raw = attrs.get(\"current_invocation_input\")\n    if raw is None:\n        raw = state.get(\"input\")\n    if raw is None:\n        raw = state.get(\"human_text\")\n    if raw is None:\n        raw = state.get(\"tool_input\", {}).get(\"input\", \"\")\n    if isinstance(raw, dict):\n        raw = raw.get(\"text\", raw.get(\"content\", \"\"))\n    raw = str(raw or \"\")\n\n    buyer_match = re.search(r\"(?m)^buyer:[ \\t]*(.*)$\", raw)\n    buyer = buyer_match.group(1).strip() if buyer_match else \"\"\n    message_match = re.search(r\"(?m)^message:\", raw)\n    message = \"\"\n    if message_match:\n        message = raw[message_match.end():]\n        # The first single space or tab after the label is the field separator;\n        # all remaining characters, including line breaks and trailing spaces, are preserved.\n        if message.startswith(\" \") or message.startswith(\"\\t\"):\n            message = message[1:]\n\n    attrs[\"buyer\"] = buyer\n    attrs[\"approved_message\"] = message\n    attrs[\"send_valid\"] = bool(buyer and message.strip())\n    if not attrs[\"send_valid\"]:\n        missing = []\n        if not buyer:\n            missing.append(\"buyer\")\n        if not message.strip():\n            missing.append(\"message\")\n        attrs[\"send_error\"] = \"Missing required chat field(s): \" + \", \".join(missing)\n        attrs[\"send_outcome\"] = {\n            \"sent\": False,\n            \"buyer\": buyer,\n            \"conversation_url\": \"\",\n            \"last_buyer_message\": \"\",\n            \"error\": attrs[\"send_error\"],\n            \"outcome\": \"not_sent\"\n        }\n    else:\n        attrs.pop(\"send_error\", None)\n        attrs[\"current_invocation_input\"] = \"buyer: \" + buyer + \"\\nmessage: \" + message\n    return state"
+          }
+        }
+      },
+      {
+        "id": "condition_valid_input",
+        "type": "condition",
+        "meta": {
+          "position": {
+            "x": 520.0,
+            "y": 200.0
+          }
+        },
+        "data": {
+          "title": "condition_valid_input",
+          "breakpoint": false,
+          "conditions": [
+            {
+              "key": "if_branch",
+              "value": {
+                "mode": "custom",
+                "expr": "bool(state.get('attributes', {}).get('send_valid'))"
+              }
+            },
+            {
+              "key": "else_branch",
+              "value": {}
+            }
+          ],
+          "outputs": {
+            "type": "object",
+            "properties": {
+              "result": {
+                "type": "object",
+                "description": "Node execution result"
+              },
+              "condition": {
+                "type": "boolean",
+                "description": "Node execution condition"
+              },
+              "resolved": {
+                "type": "boolean",
+                "description": "Node execution resolved status"
+              },
+              "case": {
+                "type": "string",
+                "description": "Node execution case"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "browser_automation_send_etsy_message",
+        "type": "browser-automation",
+        "meta": {
+          "position": {
+            "x": 910.0,
+            "y": 200.0
+          }
+        },
+        "data": {
+          "title": "browser_automation_send_etsy_message",
+          "breakpoint": false,
+          "inputsValues": {
+            "title": {
+              "type": "constant",
+              "content": "browser_automation_send_etsy_message"
+            },
+            "tool": {
+              "type": "constant",
+              "content": "browser-use"
+            },
+            "browser": {
+              "type": "constant",
+              "content": "fingerprint"
+            },
+            "browserProfileId": {
+              "type": "constant",
+              "content": "etsy_0"
+            },
+            "browserDriver": {
+              "type": "constant",
+              "content": "native"
+            },
+            "cdpPort": {
+              "type": "constant",
+              "content": ""
+            },
+            "shopName": {
+              "type": "constant",
+              "content": "etsy"
+            },
+            "customShopName": {
+              "type": "constant",
+              "content": ""
+            },
+            "maxSteps": {
+              "type": "constant",
+              "content": 30
+            },
+            "timeout_seconds": {
+              "type": "constant",
+              "content": 600
+            },
+            "temperature": {
+              "type": "constant",
+              "content": 0.3
+            },
+            "useThinking": {
+              "type": "constant",
+              "content": false
+            },
+            "modelName": {
+              "type": "constant",
+              "content": "gpt-6-luna"
+            },
+            "profile": {
+              "type": "constant",
+              "content": ""
+            },
+            "systemPrompt": {
+              "type": "template",
+              "content": "You are a careful browser automation agent acting for the Etsy shop LightingByJeanie. Follow the user's approved message exactly and protect against sending to the wrong buyer or sending twice. Use the existing signed-in browser profile only. Never enter or request a password, solve a CAPTCHA, or bypass a human check. Do not get stuck or retry an irreversible action. If uncertain or an unexpected error occurs, capture the error and relevant context, stop safely, and return the required JSON."
+            },
+            "prompt": {
+              "type": "template",
+              "content": "Background: The shop owner has approved the exact message in Current Invocation Input. Goals: (1) Open https://www.etsy.com/messages. (2) Find the conversation whose displayed buyer name exactly equals the buyer field; proceed only when exactly one conversation matches. (3) Read the latest conversation messages and return the latest buyer message. (4) Send the approved message exactly once and verify it appears at the bottom if possible. Guidelines: Use the provided etsy_0 browser session. Read the page and wait briefly if it is still loading. Open the matching conversation from Etsy's own message list. Rules: Use only the exact buyer name and exact message from Current Invocation Input. Do not alter, trim, reformat, translate, or add a signature to the message. Do not send anything else. Do not click any other shop-changing controls. Click Send at most once. If the send action may have reached Etsy but confirmation is unavailable, do not retry; return an unconfirmed outcome. Exceptions: Stop without sending if there are zero matches, multiple exact matches, a sign-in page, a check/CAPTCHA/human-verification page, or an unexpected error. Capture the reason and context. Instructions: Navigate to Etsy Messages, inspect the conversation list, count exact-name matches, and only for exactly one match open it and read the latest messages. Enter the supplied message verbatim and press Send once. Check whether that exact message appears at the bottom; never click Send again. Examples: zero matches => sent false with an explanatory error; send may have occurred but confirmation is unavailable => sent false, outcome unconfirmed, and no retry. Output format: Return only a JSON object with keys sent (boolean), buyer (string), conversation_url (string), last_buyer_message (string), error (string), and outcome (one of confirmed_sent, unconfirmed, not_sent). Include the exact matched buyer name when known and an empty string for unavailable text. Current Invocation Input contains the buyer and the complete approved message."
+            },
+            "promptSelection": {
+              "content": "pr-18b0cb"
+            },
+            "modelProvider": {
+              "type": "constant",
+              "content": "eCanAI"
+            },
+            "cdpPortAuto": {
+              "type": "constant",
+              "content": true
+            },
+            "runEnvironment": {
+              "type": "constant",
+              "content": "full_local"
+            },
+            "loopHistoryMode": {
+              "type": "constant",
+              "content": "clear"
+            }
+          },
+          "inputs": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "browser": {
+                "type": "string"
+              },
+              "browserProfileId": {
+                "type": "string"
+              },
+              "browserDriver": {
+                "type": "string"
+              },
+              "cdpPort": {
+                "type": "string"
+              },
+              "shopName": {
+                "type": "string"
+              },
+              "customShopName": {
+                "type": "string"
+              },
+              "maxSteps": {
+                "type": "object"
+              },
+              "timeout_seconds": {
+                "type": "object"
+              },
+              "temperature": {
+                "type": "number"
+              },
+              "useThinking": {
+                "type": "boolean"
+              },
+              "modelName": {
+                "type": "string"
+              },
+              "profile": {
+                "type": "string"
+              },
+              "systemPrompt": {
+                "type": "string"
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "promptSelection": {
+                "type": "object"
+              },
+              "modelProvider": {
+                "type": "string"
+              },
+              "cdpPortAuto": {
+                "type": "object"
+              },
+              "runEnvironment": {
+                "type": "string"
+              },
+              "loopHistoryMode": {
+                "type": "string"
+              }
+            }
+          },
+          "outputs": {
+            "type": "object",
+            "properties": {
+              "result": {
+                "type": "object",
+                "description": "Node execution result"
+              },
+              "condition": {
+                "type": "boolean",
+                "description": "Node execution condition"
+              },
+              "resolved": {
+                "type": "boolean",
+                "description": "Node execution resolved status"
+              },
+              "case": {
+                "type": "string",
+                "description": "Node execution case"
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": "code_record_outcome",
+        "type": "code",
+        "meta": {
+          "position": {
+            "x": 1170.0,
+            "y": 200.0
+          }
+        },
+        "data": {
+          "title": "code_record_outcome",
+          "breakpoint": false,
+          "inputsValues": {
+            "title": {
+              "type": "constant",
+              "content": "code_record_outcome"
+            },
+            "script": {
+              "language": "python",
+              "content": "def main(state, *, runtime=None, store=None, **kwargs):\n    import json\n    import os\n    from datetime import datetime\n    attrs = state.setdefault(\"attributes\", {})\n\n    def parse_browser_result(value):\n        if isinstance(value, dict):\n            return value\n        if not isinstance(value, str):\n            return {}\n        text = value.strip()\n        try:\n            return json.loads(text)\n        except Exception:\n            start, end = text.find(\"{\"), text.rfind(\"}\")\n            if start >= 0 and end > start:\n                try:\n                    return json.loads(text[start:end + 1])\n                except Exception:\n                    return {}\n        return {}\n\n    if attrs.get(\"send_valid\"):\n        tool_result = state.get(\"tool_result\", {}).get(\"browser_automation_send_etsy_message\", {})\n        final = tool_result.get(\"final\") if isinstance(tool_result, dict) else tool_result\n        result = parse_browser_result(final)\n        if not result:\n            result = {\n                \"sent\": False,\n                \"buyer\": attrs.get(\"buyer\", \"\"),\n                \"conversation_url\": \"\",\n                \"last_buyer_message\": \"\",\n                \"error\": \"Browser step returned no usable result; send status could not be verified.\",\n                \"outcome\": \"unconfirmed\"\n            }\n    else:\n        result = attrs.get(\"send_outcome\", {})\n\n    buyer = str(result.get(\"buyer\") or attrs.get(\"buyer\") or \"\")\n    sent = bool(result.get(\"sent\", False))\n    conversation_url = str(result.get(\"conversation_url\") or \"\")\n    latest_buyer_message = str(result.get(\"last_buyer_message\") or \"\")\n    error = str(result.get(\"error\") or attrs.get(\"send_error\") or \"\")\n    outcome = str(result.get(\"outcome\") or (\"confirmed_sent\" if sent else (\"unconfirmed\" if any(word in error.lower() for word in (\"unconfirm\", \"could not be verified\", \"confirmation unavailable\", \"may have\")) else \"not_sent\")))\n\n    # Prefer the owner's configured local timezone if supplied in invocation state;\n    # otherwise use the host's configured local timezone.\n    timezone_name = (attrs.get(\"owner_timezone\") or attrs.get(\"store_timezone\") or attrs.get(\"local_timezone\") or attrs.get(\"timezone\") or state.get(\"owner_timezone\") or state.get(\"store_timezone\"))\n    now = None\n    timezone_note = \"\"\n    if timezone_name:\n        try:\n            from zoneinfo import ZoneInfo\n            now = datetime.now(ZoneInfo(str(timezone_name)))\n        except Exception:\n            timezone_note = \"Configured timezone was unavailable; used the computer's local timezone.\"\n    if now is None:\n        now = datetime.now().astimezone()\n    today = now.strftime(\"%Y-%m-%d\")\n    record = {\n        \"sent\": sent,\n        \"outcome\": outcome,\n        \"buyer\": buyer,\n        \"conversation_url\": conversation_url,\n        \"last_buyer_message\": latest_buyer_message,\n        \"error\": error,\n        \"recorded_at\": now.isoformat()\n    }\n    if timezone_note:\n        record[\"timezone_note\"] = timezone_note\n\n    report_error = \"\"\n    report_dir = os.path.join(\"C:/reports/etsy/LightingByJeanie\", today)\n    report_path = os.path.join(report_dir, \"messages_sent.json\")\n    try:\n        os.makedirs(report_dir, exist_ok=True)\n        if os.path.exists(report_path):\n            try:\n                with open(report_path, \"r\", encoding=\"utf-8\") as f:\n                    existing = json.load(f)\n            except Exception as exc:\n                existing = None\n                report_error = \"Existing messages_sent.json is not valid JSON; it was not overwritten (\" + str(exc) + \").\"\n            if not report_error and not isinstance(existing, list):\n                report_error = \"Existing messages_sent.json is not a JSON list; it was not overwritten.\"\n            if not report_error:\n                existing.append(record)\n                with open(report_path, \"w\", encoding=\"utf-8\") as f:\n                    json.dump(existing, f, ensure_ascii=False, indent=2)\n        else:\n            with open(report_path, \"w\", encoding=\"utf-8\") as f:\n                json.dump([record], f, ensure_ascii=False, indent=2)\n    except Exception as exc:\n        report_error = \"Could not write the outcome report: \" + str(exc)\n\n    attrs[\"send_outcome\"] = record\n    attrs[\"report_path\"] = report_path\n    attrs[\"report_error\"] = report_error\n    outcome_text = \"sent and confirmed\" if sent else (\"unconfirmed; not retried\" if outcome == \"unconfirmed\" else \"not sent\")\n    def one_line(value):\n        return \" \".join(str(value or \"\").replace(\"\\r\", \" \").replace(\"\\n\", \" \").split())\n    reply = \"Message \" + outcome_text + \" to buyer \" + (one_line(buyer) or \"(buyer unavailable)\") + \". Conversation: \" + (one_line(conversation_url) or \"link unavailable\") + \".\"\n    if error:\n        reply += \" Note: \" + one_line(error)\n    if report_error:\n        reply += \" Report limitation: \" + one_line(report_error)\n    if timezone_note:\n        reply += \" \" + timezone_note\n    attrs[\"reply\"] = reply\n    return state"
+            }
+          },
+          "inputs": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              }
+            }
+          },
+          "outputs": {
+            "type": "object",
+            "properties": {
+              "result": {
+                "type": "object",
+                "description": "Node execution result"
+              },
+              "condition": {
+                "type": "boolean",
+                "description": "Node execution condition"
+              },
+              "resolved": {
+                "type": "boolean",
+                "description": "Node execution resolved status"
+              },
+              "case": {
+                "type": "string",
+                "description": "Node execution case"
+              }
+            }
+          },
+          "script": {
+            "language": "python",
+            "content": "def main(state, *, runtime=None, store=None, **kwargs):\n    import json\n    import os\n    from datetime import datetime\n    attrs = state.setdefault(\"attributes\", {})\n\n    def parse_browser_result(value):\n        if isinstance(value, dict):\n            return value\n        if not isinstance(value, str):\n            return {}\n        text = value.strip()\n        try:\n            return json.loads(text)\n        except Exception:\n            start, end = text.find(\"{\"), text.rfind(\"}\")\n            if start >= 0 and end > start:\n                try:\n                    return json.loads(text[start:end + 1])\n                except Exception:\n                    return {}\n        return {}\n\n    if attrs.get(\"send_valid\"):\n        tool_result = state.get(\"tool_result\", {}).get(\"browser_automation_send_etsy_message\", {})\n        final = tool_result.get(\"final\") if isinstance(tool_result, dict) else tool_result\n        result = parse_browser_result(final)\n        if not result:\n            result = {\n                \"sent\": False,\n                \"buyer\": attrs.get(\"buyer\", \"\"),\n                \"conversation_url\": \"\",\n                \"last_buyer_message\": \"\",\n                \"error\": \"Browser step returned no usable result; send status could not be verified.\",\n                \"outcome\": \"unconfirmed\"\n            }\n    else:\n        result = attrs.get(\"send_outcome\", {})\n\n    buyer = str(result.get(\"buyer\") or attrs.get(\"buyer\") or \"\")\n    sent = bool(result.get(\"sent\", False))\n    conversation_url = str(result.get(\"conversation_url\") or \"\")\n    latest_buyer_message = str(result.get(\"last_buyer_message\") or \"\")\n    error = str(result.get(\"error\") or attrs.get(\"send_error\") or \"\")\n    outcome = str(result.get(\"outcome\") or (\"confirmed_sent\" if sent else (\"unconfirmed\" if any(word in error.lower() for word in (\"unconfirm\", \"could not be verified\", \"confirmation unavailable\", \"may have\")) else \"not_sent\")))\n\n    # Prefer the owner's configured local timezone if supplied in invocation state;\n    # otherwise use the host's configured local timezone.\n    timezone_name = (attrs.get(\"owner_timezone\") or attrs.get(\"store_timezone\") or attrs.get(\"local_timezone\") or attrs.get(\"timezone\") or state.get(\"owner_timezone\") or state.get(\"store_timezone\"))\n    now = None\n    timezone_note = \"\"\n    if timezone_name:\n        try:\n            from zoneinfo import ZoneInfo\n            now = datetime.now(ZoneInfo(str(timezone_name)))\n        except Exception:\n            timezone_note = \"Configured timezone was unavailable; used the computer's local timezone.\"\n    if now is None:\n        now = datetime.now().astimezone()\n    today = now.strftime(\"%Y-%m-%d\")\n    record = {\n        \"sent\": sent,\n        \"outcome\": outcome,\n        \"buyer\": buyer,\n        \"conversation_url\": conversation_url,\n        \"last_buyer_message\": latest_buyer_message,\n        \"error\": error,\n        \"recorded_at\": now.isoformat()\n    }\n    if timezone_note:\n        record[\"timezone_note\"] = timezone_note\n\n    report_error = \"\"\n    report_dir = os.path.join(\"C:/reports/etsy/LightingByJeanie\", today)\n    report_path = os.path.join(report_dir, \"messages_sent.json\")\n    try:\n        os.makedirs(report_dir, exist_ok=True)\n        if os.path.exists(report_path):\n            try:\n                with open(report_path, \"r\", encoding=\"utf-8\") as f:\n                    existing = json.load(f)\n            except Exception as exc:\n                existing = None\n                report_error = \"Existing messages_sent.json is not valid JSON; it was not overwritten (\" + str(exc) + \").\"\n            if not report_error and not isinstance(existing, list):\n                report_error = \"Existing messages_sent.json is not a JSON list; it was not overwritten.\"\n            if not report_error:\n                existing.append(record)\n                with open(report_path, \"w\", encoding=\"utf-8\") as f:\n                    json.dump(existing, f, ensure_ascii=False, indent=2)\n        else:\n            with open(report_path, \"w\", encoding=\"utf-8\") as f:\n                json.dump([record], f, ensure_ascii=False, indent=2)\n    except Exception as exc:\n        report_error = \"Could not write the outcome report: \" + str(exc)\n\n    attrs[\"send_outcome\"] = record\n    attrs[\"report_path\"] = report_path\n    attrs[\"report_error\"] = report_error\n    outcome_text = \"sent and confirmed\" if sent else (\"unconfirmed; not retried\" if outcome == \"unconfirmed\" else \"not sent\")\n    def one_line(value):\n        return \" \".join(str(value or \"\").replace(\"\\r\", \" \").replace(\"\\n\", \" \").split())\n    reply = \"Message \" + outcome_text + \" to buyer \" + (one_line(buyer) or \"(buyer unavailable)\") + \". Conversation: \" + (one_line(conversation_url) or \"link unavailable\") + \".\"\n    if error:\n        reply += \" Note: \" + one_line(error)\n    if report_error:\n        reply += \" Report limitation: \" + one_line(report_error)\n    if timezone_note:\n        reply += \" \" + timezone_note\n    attrs[\"reply\"] = reply\n    return state"
+          }
+        }
+      },
+      {
+        "id": "end",
+        "type": "end",
+        "meta": {
+          "position": {
+            "x": 1430.0,
+            "y": 200.0
+          }
+        },
+        "data": {
+          "title": "end",
+          "breakpoint": false,
+          "data": {
+            "inputsValues": {}
+          },
+          "inputs": {
+            "type": "object",
+            "properties": {}
+          },
+          "inputsValues": {}
+        }
+      }
+    ],
+    "edges": [
+      {
+        "sourceNodeID": "start",
+        "targetNodeID": "code_parse_input"
+      },
+      {
+        "sourceNodeID": "code_parse_input",
+        "targetNodeID": "condition_valid_input"
+      },
+      {
+        "sourceNodeID": "condition_valid_input",
+        "targetNodeID": "browser_automation_send_etsy_message",
+        "sourcePortID": "if_branch"
+      },
+      {
+        "sourceNodeID": "condition_valid_input",
+        "targetNodeID": "code_record_outcome",
+        "sourcePortID": "else_branch"
+      },
+      {
+        "sourceNodeID": "browser_automation_send_etsy_message",
+        "targetNodeID": "code_record_outcome"
+      },
+      {
+        "sourceNodeID": "code_record_outcome",
+        "targetNodeID": "end"
+      }
+    ]
+  },
+  "mode": "development",
+  "run_mode": "developing",
+  "config": {
+    "skill_mapping": {
+      "developing": "",
+      "released": "",
+      "event_data_mapping": ""
+    },
+    "nodes": {},
+    "run_in_cloud": false
+  },
+  "schemaVersion": "1.0.1",
+  "run_in_cloud": false,
+  "hybrid_cloud_mode": false,
+  "local_helper_skill_id": "",
+  "local_helper_machine": "",
+  "local_helper_skill_name": ""
+}
