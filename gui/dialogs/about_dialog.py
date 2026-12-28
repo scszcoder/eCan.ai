@@ -8,6 +8,11 @@ from config.app_info import app_info
 from gui.messages import get_message
 from utils.app_env import is_cn
 
+# Per build, not per UI language: (website, publisher)
+_INTL_INFO = ("www.ecan.ai", "eCan.AI Inc.")
+_CN_INFO = ("www.fastprecisiontech.com", "eCan.AI Team")
+
+
 class AboutDialog(QDialog):
     def __init__(self, parent=None, version="1.0.0"):
         super().__init__(parent)
@@ -50,6 +55,14 @@ class AboutDialog(QDialog):
         version_label.setAlignment(Qt.AlignCenter)
         main_layout.addWidget(version_label)
 
+        main_layout.addSpacing(5)
+
+        # Which build this is (US/international or CN), whatever the UI language
+        edition_label = QLabel(get_message('about_edition_cn' if self._is_cn else 'about_edition_intl'))
+        edition_label.setObjectName("editionLabel")
+        edition_label.setAlignment(Qt.AlignCenter)
+        main_layout.addWidget(edition_label)
+
         main_layout.addSpacing(20)
 
         # Description
@@ -62,9 +75,8 @@ class AboutDialog(QDialog):
         main_layout.addSpacing(20)
 
         # Website Link - use CN/INTL specific URL
-        website_url = get_message('about_website_url')
-        website_text = get_message('about_website')
-        link_label = QLabel(f'<a href="{website_url}" style="color: #58a6ff; text-decoration: none;">{website_text}</a>')
+        website, publisher = _CN_INFO if self._is_cn else _INTL_INFO
+        link_label = QLabel(f'<a href="https://{website}" style="color: #58a6ff; text-decoration: none;">{website}</a>')
         link_label.setObjectName("linkLabel")
         link_label.setAlignment(Qt.AlignCenter)
         link_label.setOpenExternalLinks(True)
@@ -74,7 +86,7 @@ class AboutDialog(QDialog):
         main_layout.addStretch()
 
         # Publisher Info
-        publisher_label = QLabel(get_message('about_publisher'))
+        publisher_label = QLabel(publisher)
         publisher_label.setObjectName("publisherLabel")
         publisher_label.setAlignment(Qt.AlignCenter)
         main_layout.addWidget(publisher_label)
@@ -134,6 +146,10 @@ class AboutDialog(QDialog):
         QLabel#versionLabel {
             font-size: 14px;
             color: #8b949e;
+        }
+        QLabel#editionLabel {
+            font-size: 14px;
+            font-weight: 600;
         }
         QLabel#descLabel {
             font-size: 13px;
