@@ -612,12 +612,17 @@ class BrowserSessionManager:
             f"[BrowserSessionManager] Waiting startup lock cdp_port={cdp_port} "
             f"scope={scope} session={session.id}"
         )
-        acquired = await asyncio.to_thread(lambda: start_lock.acquire(timeout=60))
-        if not acquired:
-            logger.error(
-                f"[BrowserSessionManager] Startup lock timeout 60s cdp_port={cdp_port} scope={scope}"
-            )
-            return
+        # A blocking acquire in a worker can take the lock after its caller is cancelled.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 60
+        while not start_lock.acquire(blocking=False):
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                logger.error(
+                    f"[BrowserSessionManager] Startup lock timeout 60s cdp_port={cdp_port} scope={scope}"
+                )
+                return
+            await asyncio.sleep(min(0.05, remaining))
         try:
             if self.is_started(session):
                 return
