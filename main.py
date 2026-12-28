@@ -343,6 +343,19 @@ if __name__ == '__main__' and os.getenv('ECAN_RUN_SCRIPT'):
         sys.exit(1)
 
 # ============================================================================
+# Command line: `eCan.exe cli support bug-report ...` runs the ecan CLI, not the GUI.
+# Windows users start it through ecan-cli.cmd (build_system/ecan_build.py).
+# ============================================================================
+if __name__ == '__main__' and sys.argv[1:2] == ['cli']:
+    from utils.win_console import attach_parent_console
+    attach_parent_console()
+    os.environ['ECAN_MODE'] = 'web'   # as ecan_cli.py; 'desktop' was set above for the GUI
+    sys.argv = ['ecan'] + sys.argv[2:]
+    from cli.main import main as _cli_main
+    _cli_main()
+    sys.exit(0)
+
+# ============================================================================
 # Main Application Code (only runs if not a worker process)
 # ============================================================================
 

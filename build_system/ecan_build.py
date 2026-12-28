@@ -578,6 +578,10 @@ class InstallerBuilder:
             onedir_dir = self.project_root / 'dist' / dist_basename
             onefile_exe = self.project_root / 'dist' / f'{dist_basename}.exe'
             if onedir_dir.exists():
+                # Command-line entry. Not "ecan.cmd": Windows would run eCan.exe for "ecan".
+                # A .cmd because cmd waits for a windowed exe only when a script starts it.
+                (onedir_dir / 'ecan-cli.cmd').write_bytes(
+                    f'@"%~dp0{dist_basename}.exe" cli %*\r\n'.encode('ascii'))
                 files_section = f'Source: "..\\dist\\{dist_basename}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace overwritereadonly'
                 run_target = f"{{app}}\\{dist_basename}.exe"
             elif onefile_exe.exists():

@@ -948,21 +948,20 @@ def handle_validate_bug_description(request: IPCRequest,
     issue = local_description_issue(description)
     if issue:
         # Caught locally — no server round-trip, no classifier call.
-        return create_success_response({"status": "incomplete", "localIssue": issue,
-                                        "question": "", "message": "", "grant": {}})
+        return create_success_response(request, {"status": "incomplete", "localIssue": issue,
+                                                 "question": "", "message": "", "grant": {}})
     try:
-        return create_success_response(validate_bug_description(description, p.get("skillIds") or []))
+        return create_success_response(
+            request, validate_bug_description(description, p.get("skillIds") or []))
     except Exception as exc:
         logger.error(f"[debug_log] Description validation failed: {exc}", exc_info=True)
-        return create_error_response(str(exc))
+        return create_error_response(request, "BUG_REPORT_ERROR", str(exc))
 
 
 @IPCHandlerRegistry.background_handler("request_log_analysis")
 def handle_request_log_analysis(request: IPCRequest, params: Optional[Dict[str, Any]]) -> IPCResponse:
     p = params or {}
     skill_ids = p.get("skillIds") or []
-    if not skill_ids:
-        return create_error_response("No skill IDs provided.")
     try:
         message = perform_log_analysis_upload(
             skill_ids,
@@ -970,11 +969,11 @@ def handle_request_log_analysis(request: IPCRequest, params: Optional[Dict[str, 
             p.get("attachments") or [],
             p.get("grant") or None,
         )
-        return create_success_response({"message": message})
+        return create_success_response(request, {"message": message})
     except BugIntakeNotAccepted as exc:
         # Not a failure — the gate wants a better description.
-        return create_success_response({"status": exc.status, "question": exc.question,
-                                        "message": exc.message})
+        return create_success_response(request, {"status": exc.status, "question": exc.question,
+                                                 "message": exc.message})
     except Exception as exc:
         logger.error(f"[debug_log] Upload failed: {exc}", exc_info=True)
-        return create_error_response(str(exc))
+        return create_error_response(request, "BUG_REPORT_ERROR", str(exc))

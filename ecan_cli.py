@@ -21,6 +21,10 @@ project_root = os.path.dirname(os.path.abspath(__file__))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
+# Same .env as main.py: it picks the app (ECAN_APP_ID=cn / intl), hence the cloud
+from dotenv import load_dotenv
+load_dotenv(os.path.join(project_root, '.env'))
+
 # Set ECAN_MODE before importing anything else
 os.environ.setdefault('ECAN_MODE', 'web')
 

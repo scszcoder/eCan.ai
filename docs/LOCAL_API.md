@@ -76,6 +76,8 @@ path.
 | `ecan tasks state` | `get_task_run_states` | `{}` → `{states: {task_id: {waiting_resource, waiting_after, last_missed}}}` |
 | `ecan tasks locks` | `get_resource_locks` | `{}` → `{enabled, held: {key: {holder, count}}, waiting: [...]}` |
 | `ecan tasks add/update/remove` | `new_agent_task` / `save_agent_task` / `delete_agent_task` | `{task_info: full record}` / `{task_info: full record with id}` / `{task_id}`. `save_agent_task` replaces every field, so send the whole record. |
+| `ecan support bug-report` | `validate_bug_description`, then `request_log_analysis` | `{description, skillIds}` → `{status, question, message, grant}`; `{skillIds, description, attachments: [full paths], grant}` → `{message}` |
+| `ecan support feature-request` | `submit_feature_request` | `{title, description, importance}` → `{sent: true}` |
 | `ecan agents update/remove` | `save_agent` / `delete_agent` | `{username, agent: [{id, …fields}]}` / `{username, agent_id}` |
 
 Run rules and pool size saved through `save_agent_task` reach the running task

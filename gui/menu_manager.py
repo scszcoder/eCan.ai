@@ -661,6 +661,12 @@ class MenuManager:
             help_menu.addAction(request_log_action)
             logger.debug("Added 'Request Log Analysis' menu item")
 
+            # Feature Request
+            feature_request_action = QAction(_get_menu_messages().get('feature_request'), self.main_window)
+            feature_request_action.triggered.connect(self.show_feature_request_dialog)
+            help_menu.addAction(feature_request_action)
+            logger.debug("Added 'Feature Request' menu item")
+
             # SQLite Merge
             sqlite_merge_action = QAction(_get_menu_messages().get('sqlite_merge'), self.main_window)
             sqlite_merge_action.triggered.connect(self.show_sqlite_merge_dialog)
@@ -1619,6 +1625,15 @@ class MenuManager:
         except Exception as e:
             logger.error(f"Failed to show request log analysis dialog: {e}")
             from PySide6.QtWidgets import QMessageBox
+            QMessageBox.warning(self.main_window, "Error", f"Failed to open dialog:\n{str(e)}")
+
+    def show_feature_request_dialog(self):
+        """Show the Feature Request dialog."""
+        try:
+            from gui.dialogs.feature_request_dialog import FeatureRequestDialog
+            FeatureRequestDialog(self.main_window).exec()
+        except Exception as e:
+            logger.error(f"Failed to show feature request dialog: {e}")
             QMessageBox.warning(self.main_window, "Error", f"Failed to open dialog:\n{str(e)}")
 
     def show_sqlite_merge_dialog(self):
