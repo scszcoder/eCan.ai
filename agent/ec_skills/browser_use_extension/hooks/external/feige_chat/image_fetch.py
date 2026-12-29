@@ -85,8 +85,12 @@ async def fetch_image_to_data_uri(
     timeout_s: float = DEFAULT_TIMEOUT_S,
     max_bytes: int = DEFAULT_MAX_BYTES,
     cookies: dict[str, str] | None = None,
+    connector: Any = None,
 ) -> tuple[str | None, str | None]:
     """Fetch *url* and return ``(data_uri, None)`` on success.
+
+    *connector* (closed afterwards) lets a caller restrict where the request
+    may go; None is aiohttp's own.
 
     On any failure (timeout, HTTP non-2xx, oversized payload, network
     error, missing aiohttp dependency) returns ``(None, reason)`` where
@@ -111,7 +115,7 @@ async def fetch_image_to_data_uri(
     try:
         timeout = aiohttp.ClientTimeout(total=timeout_s)
         async with aiohttp.ClientSession(
-            timeout=timeout, cookies=cookies or {}
+            timeout=timeout, cookies=cookies or {}, connector=connector
         ) as session:
             async with session.get(url) as resp:
                 if resp.status >= 400:

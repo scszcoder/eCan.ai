@@ -186,3 +186,31 @@ def test_card_question_without_a_fact_is_answered_from_the_record(wired):
 def test_the_standard_template_says_it_has_no_shipping_city():
     assert "没有写发货地" in ab._default_policy_answer("哪里发货的亲", "s1", [], "test")["data"]["response"]
     assert "没有写发货地" not in ab._default_policy_answer("几天发货", "s1", [], "test")["data"]["response"]
+
+
+@pytest.mark.parametrize("latest", ["[图片]", "[客户发来1张图片，但图片暂时无法加载，请让客户描述图片内容]"])
+@pytest.mark.parametrize("ks_on", ["1", "0"])
+def test_a_picture_nobody_can_read_is_not_searched_for(wired, monkeypatch, latest, ks_on):
+    # A search on "[图片]" returned an unrelated product, described to the buyer as their photo.
+    import json
+    from agent.ec_skills import turn_pictures
+    monkeypatch.setenv("ECAN_KS_PRODUCT_QA", ks_on)
+    monkeypatch.setattr(wired, "search", lambda *a, **k: pytest.fail("must not search"))
+    if "无法加载" in latest:                       # an earlier photo is not this one
+        monkeypatch.setattr(turn_pictures, "recent", lambda cid: "data:image/png;base64,AAAA")
+    turn = json.dumps({"customer_id": "c1", "latest_message": latest,
+                       "latest_message_attachments": [{"kind": "image", "url": "https://img/x.jpeg"}]}, ensure_ascii=False)
+    for query in (latest, turn):
+        meta = ab.try_product_answer(None, {"query": query, "_ks_scope": {}})
+        assert "不要猜测或编造图片内容" in meta["data"]["response"]
+        assert meta["data"]["references"] == []
+
+
+def test_a_picture_marker_with_a_described_picture_or_words_is_still_searched(wired, monkeypatch):
+    import json
+    asked = []
+    real = wired.search
+    monkeypatch.setattr(wired, "search", lambda q, **k: asked.append(q) or real(q, **k))
+    ab.try_product_answer(None, {"query": "[图片]", "_ks_scope": {"image_desc": "蓝色牛仔短裤"}})
+    ab.try_product_answer(None, {"query": json.dumps({"latest_message": "[图片]\n这件是什么材质"}), "_ks_scope": {}})
+    assert "蓝色牛仔短裤" in asked[0] and asked[-1] == "这件是什么材质"

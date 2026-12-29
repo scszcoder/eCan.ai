@@ -49,6 +49,13 @@ class PddRunnerBridge:
     dom = dom
 
     @property
+    def image_store(self):
+        """Where an attachment's ``image_ref`` resolves: the process-wide store the
+        picture download (ws_observer) puts it in."""
+        from ..feige_chat import image_store
+        return image_store
+
+    @property
     def typing_lock(self):
         return get_lock()
 

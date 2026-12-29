@@ -827,12 +827,21 @@ def _browser_event_snapshot_body(msg: Any) -> dict:
     return {}
 
 
+def _holds_single_message(msg: Any) -> bool:
+    """True for an event whose item is marked ``single_message``: one buyer
+    message, which no later event repeats, so it must not be coalesced away."""
+    return any(
+        isinstance(item, dict) and item.get("single_message")
+        for item in _browser_event_snapshot_body(msg).get("items") or []
+    )
+
+
 def _coalesce_queued_browser_events(q: Queue, new_msg: Any) -> int:
     """Drop older snapshot browser_events for the same label before enqueue.
 
     This keeps real-time DOM monitors from building a stale backlog while a
-    task is working.  Chat messages and raw/non-snapshot browser events are
-    left untouched.
+    task is working.  Chat messages, raw/non-snapshot browser events and
+    ``single_message`` events are left untouched.
     """
     if _classify_queue_event(new_msg) != "browser_event":
         return 0
@@ -848,6 +857,7 @@ def _coalesce_queued_browser_events(q: Queue, new_msg: Any) -> int:
                     _classify_queue_event(old_msg) == "browser_event"
                     and _browser_event_label(old_msg) == label
                     and _browser_event_snapshot_body(old_msg)
+                    and not _holds_single_message(old_msg)
                 ):
                     dropped += 1
                     continue
@@ -1597,8 +1607,8 @@ def _priority_dequeue(q: Queue, timeout: float) -> Any:
 
     Blocks up to `timeout` on the initial get (same semantics as q.get).
     After the first get returns anything below TOP, peek the rest of
-    the queue and swap if a higher-priority item is waiting.  The
-    demoted item stays in the queue for the next iteration.
+    the queue and take a higher-priority item instead if one is waiting.
+    The demoted item goes back to the front for the next iteration.
 
     Why a TOP tier (Fix 19, 2026-05-13): the 21:39 flood showed
     35-145 s gaps between a Q&A reply arriving in the front-desk
@@ -1684,7 +1694,8 @@ def _priority_dequeue(q: Queue, timeout: float) -> Any:
                     if peek_evt in _STALE_EVENT_FILTERED_TYPES and \
                             _queue_event_age_s(peek_msg) > _LIVE_CHAT_EVENT_STALE_TTL_S:
                         continue
-                    q.queue[i] = msg
+                    del q.queue[i]
+                    q.queue.appendleft(msg)      # back to its own place: arrival order is kept
                     logger.info(
                         f"[QUEUE] Priority promotion (TOP): promoted Q&A reply ahead of "
                         f"'{evt}' (queue_depth={len(q.queue)}); promoted_msg="
@@ -1704,7 +1715,8 @@ def _priority_dequeue(q: Queue, timeout: float) -> Any:
                         if peek_evt in _STALE_EVENT_FILTERED_TYPES and \
                                 _queue_event_age_s(peek_msg) > _LIVE_CHAT_EVENT_STALE_TTL_S:
                             continue
-                        q.queue[i] = msg
+                        del q.queue[i]
+                        q.queue.appendleft(msg)
                         logger.info(
                             f"[QUEUE] Priority promotion: promoted '{peek_evt}' ahead of "
                             f"'{evt}' (queue_depth={len(q.queue)}); promoted_msg="
