@@ -25,7 +25,7 @@ from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 
 from utils.logger_helper import logger_helper as logger
 
-from . import dom, ws_protocol, ws_session
+from . import dom, picture_guard, ws_protocol, ws_session
 
 CHAT_URL = "https://mms.pinduoduo.com/chat-merchant/index.html"
 _SEEN_MAX = 2000
@@ -108,8 +108,15 @@ async def _load_picture(url: str) -> List[Dict[str, Any]]:
     ``image_ref`` the model step resolves, or a ``fetch_error``. Never raises."""
     entry = {"kind": "image", "url": url, "alt": "customer image"}
     try:
-        from ..feige_chat.image_fetch import fetch_attachments
-        return await fetch_attachments([entry], timeout_s=PICTURE_TIMEOUT_S)
+        from ..feige_chat.image_fetch import fetch_image_to_data_uri
+        from ..feige_chat.image_store import compact_attachment
+        data_uri, error = await fetch_image_to_data_uri(
+            url.strip(), timeout_s=PICTURE_TIMEOUT_S, connector=picture_guard.public_only_connector())
+        if data_uri:
+            data_uri = await asyncio.to_thread(picture_guard.verified_picture, data_uri)
+        if not data_uri:
+            return [{**entry, "fetch_error": error or "not_a_picture"}]
+        return [compact_attachment({**entry, "data_uri": data_uri})]
     except Exception as exc:
         return [{**entry, "fetch_error": f"{type(exc).__name__}: {exc}"}]
 

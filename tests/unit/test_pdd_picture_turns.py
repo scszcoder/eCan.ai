@@ -4,19 +4,24 @@ a real local download, the runner's queue and the front desk, to the model's
 image part."""
 
 import asyncio
+import base64
+import io
+import ipaddress
 import json
 import queue
 import sys
 import types
 
+import aiohttp
 import pytest
 from aiohttp import web
+from PIL import Image
 
 from agent.ec_skills import live_chat_dispatch as lcd
 from agent.ec_skills import live_chat_turns as turns
 from agent.ec_skills.browser_use_extension import event_monitor as em
-from agent.ec_skills.browser_use_extension.hooks.external.feige_chat import image_store
-from agent.ec_skills.browser_use_extension.hooks.external.pdd_chat import dom
+from agent.ec_skills.browser_use_extension.hooks.external.feige_chat import image_fetch, image_store
+from agent.ec_skills.browser_use_extension.hooks.external.pdd_chat import dom, picture_guard
 from agent.ec_skills.browser_use_extension.hooks.external.pdd_chat import runner_bridge as rb
 from agent.ec_skills.browser_use_extension.hooks.external.pdd_chat import ws_observer as wo
 from agent.ec_skills.browser_use_extension.hooks.external.qianniu_chat import runner_bridge as qianniu_bridge
@@ -43,12 +48,26 @@ def pdd_site(monkeypatch):
     lcd._BRIDGES.update(saved)
 
 
+def picture_bytes(kind="PNG", colour=(200, 30, 30), **options):
+    out = io.BytesIO()
+    Image.new("RGB", (64, 48), colour).save(out, kind, **options)
+    return out.getvalue()
+
+
 @pytest.fixture
-async def cdn():
-    """/pic/<n> answers after 50 ms (longer than nothing, shorter than the limit)."""
+async def cdn(monkeypatch):
+    """/pic/<n> answers after 50 ms (longer than nothing, shorter than the limit).
+    Stands in for a server on the internet: its one address counts as public."""
+    is_public = picture_guard.is_public
+    monkeypatch.setattr(picture_guard, "is_public", lambda ip: ip == "127.0.0.1" or is_public(ip))
+
     async def pic(request):
         await asyncio.sleep(0.05)
-        return web.Response(body=b"\x89PNG\r\n\x1a\n" + request.match_info["n"].encode(), content_type="image/png")
+        colour = (sum(request.match_info["n"].encode()) % 256, 0, 0)
+        return web.Response(body=picture_bytes(colour=colour), content_type="image/png")
+
+    async def redirect(request):
+        raise web.HTTPFound(request.query["to"])
 
     async def slow(request):
         await asyncio.sleep(3)
@@ -56,6 +75,7 @@ async def cdn():
     app = web.Application()
     app.router.add_get("/pic/{n}", pic)
     app.router.add_get("/slow", slow)
+    app.router.add_get("/redirect", redirect)
     runner = web.AppRunner(app, shutdown_timeout=0.1)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -335,3 +355,189 @@ async def test_the_list_check_says_so_when_another_conversation_is_open(cdn):
     await wo._cold_start(page, "s", state)
     assert [i["last_message"] for i in sent] == [wo.PICTURE_UNREADABLE]
     assert "last_message_attachments" not in sent[0]        # never another buyer's picture
+
+
+# ── the reply must be a picture ──────────────────────────────────────────────
+
+class Server:
+    """Answers every request with one body; ``hits`` counts the requests."""
+
+    def __init__(self):
+        self.hits, self.body, self.content_type = 0, picture_bytes(), "image/png"
+
+    async def answer(self, request):
+        self.hits += 1
+        return web.Response(body=self.body, content_type=self.content_type)
+
+    async def start(self, address):
+        app = web.Application()
+        app.router.add_get("/{path:.*}", self.answer)
+        self.runner = web.AppRunner(app, shutdown_timeout=0.1)
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, address, 0)
+        await site.start()
+        self.port = site._server.sockets[0].getsockname()[1]
+        return self
+
+
+@pytest.fixture
+async def local():
+    """Something on the merchant's own PC. It would hand out a perfectly good picture."""
+    server = await Server().start("127.0.0.2")
+    yield server
+    await server.runner.cleanup()
+
+
+@pytest.fixture
+async def host(cdn):
+    server = await Server().start("127.0.0.1")       # the address the cdn fixture lets through
+    yield server
+    await server.runner.cleanup()
+
+
+def names_resolve_to(monkeypatch, *addresses):
+    async def resolve(self, host, port=0, family=0):
+        return [{"hostname": host, "host": a, "port": port, "family": 2, "proto": 0, "flags": 0} for a in addresses]
+    monkeypatch.setattr(aiohttp.ThreadedResolver, "resolve", resolve)
+
+
+async def dispatched(url):
+    state, sent = observer()
+    state.on_frame(photo(url))
+    await until(lambda: sent)
+    [picture] = sent[0]["last_message_attachments"]
+    return sent[0], picture
+
+
+def assert_unreadable(item, picture):
+    assert item["last_message"] == item["latest_message"] == wo.PICTURE_UNREADABLE
+    assert picture["fetch_error"] and "image_ref" not in picture
+
+
+NOT_PICTURES = {
+    "web page": b"<!DOCTYPE html><html><body>expired</body></html>",
+    "json": b'{"error": "expired"}',
+    "svg": b'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>',
+    "png signature only": b"\x89PNG\r\n\x1a\n",
+    "page behind a gif signature": b"GIF89a<html><body>expired</body></html>",
+    "page behind a jpeg signature": b"\xff\xd8\xff<html><body>expired</body></html>",
+    "sound in a riff": b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00",
+    "half a jpeg": picture_bytes("JPEG")[:-40],
+    "half a png": picture_bytes()[:80],
+    "bmp, which the models do not take": picture_bytes("BMP"),
+    "tiff, which the models do not take": picture_bytes("TIFF"),
+}
+
+
+@pytest.mark.parametrize("claimed", ["image/jpeg", "text/html"])
+@pytest.mark.parametrize("body", NOT_PICTURES.values(), ids=NOT_PICTURES)
+async def test_a_reply_that_is_not_a_picture_is_not_loaded_whatever_it_claims(host, body, claimed):
+    host.body, host.content_type = body, claimed
+    item, picture = await dispatched(f"http://127.0.0.1:{host.port}/x.jpeg")
+    assert host.hits == 1
+    assert_unreadable(item, picture)
+    assert picture["fetch_error"] == "not_a_picture"
+
+
+async def test_a_small_file_that_unpacks_to_a_huge_picture_is_not_loaded(host, monkeypatch):
+    monkeypatch.setattr(picture_guard, "_MAX_DECODED_PIXELS", 64 * 48 - 1)
+    assert_unreadable(*await dispatched(f"http://127.0.0.1:{host.port}/x.png"))
+
+
+@pytest.mark.parametrize("claimed", ["image/heic", "application/octet-stream"])
+@pytest.mark.parametrize("kind, options, mime", [
+    ("JPEG", {}, "image/jpeg"),
+    ("JPEG", {"progressive": True}, "image/jpeg"),
+    ("MPO", {"save_all": True, "append_images": [Image.new("RGB", (8, 8))]}, "image/jpeg"),   # phone photo with depth
+    ("PNG", {}, "image/png"),
+    ("GIF", {}, "image/gif"),
+    ("WEBP", {}, "image/webp"),
+])
+async def test_a_real_picture_loads_labelled_as_what_it_is(host, kind, options, mime, claimed):
+    host.body, host.content_type = picture_bytes(kind, **options), claimed
+    item, picture = await dispatched(f"http://127.0.0.1:{host.port}/x")
+    assert item["last_message"] == "[图片]" and picture["mime_type"] == mime
+    label, _, data = image_store.get_data_uri(picture["image_ref"]).partition(",")
+    assert label == f"data:{mime};base64"
+    assert base64.b64decode(data) == host.body         # the picture itself, not a re-encoded one
+
+
+# ── the request must not reach the merchant's own PC or network ──────────────
+
+@pytest.mark.parametrize("address", [
+    "127.0.0.1", "127.8.8.8", "0.0.0.0", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
+    "198.18.0.5", "224.0.0.1", "239.1.1.1", "255.255.255.255", "::", "::1", "::127.0.0.1", "::ffff:127.0.0.1",
+    "::ffff:192.168.1.1", "64:ff9b::192.168.1.1", "2002:c0a8:101::", "fe80::1", "fe80::1%3", "fec0::1", "fd00::1",
+    "ff02::1", "2130706433", "localhost", ""])
+def test_an_address_on_the_pc_or_its_network_is_not_public(address):
+    assert not picture_guard.is_public(address)
+
+
+@pytest.mark.parametrize("address", ["8.8.8.8", "119.29.29.29", "2400:3200::1", "64:ff9b::808:808"])
+def test_an_internet_address_is_public(address):
+    assert picture_guard.is_public(address)
+
+
+# 2130706434, 0x7f000002 and 127.2 are all ways to write 127.0.0.2.
+@pytest.mark.parametrize("name", ["127.0.0.2", "2130706434", "0x7f000002", "127.2", "[::ffff:127.0.0.2]"])
+async def test_a_link_straight_to_the_pc_is_not_requested(local, name):
+    assert_unreadable(*await dispatched(f"http://{name}:{local.port}/x.png"))
+    assert local.hits == 0
+
+
+async def test_a_host_name_that_resolves_to_the_pc_is_not_requested(local, monkeypatch):
+    names_resolve_to(monkeypatch, "127.0.0.2")
+    assert_unreadable(*await dispatched(f"http://pictures.example:{local.port}/x.png"))
+    assert local.hits == 0
+
+
+@pytest.mark.parametrize("name", ["127.0.0.2", "pictures.example"])
+async def test_a_redirect_to_the_pc_is_not_followed(cdn, local, monkeypatch, name):
+    names_resolve_to(monkeypatch, "127.0.0.2")
+    assert_unreadable(*await dispatched(f"{cdn}/redirect?to=http://{name}:{local.port}/x.png"))
+    assert local.hits == 0
+
+
+async def test_a_redirect_to_another_public_address_still_loads(cdn):
+    item, picture = await dispatched(f"{cdn}/redirect?to={cdn}/pic/1")
+    assert item["last_message"] == "[图片]" and picture["image_ref"]
+
+
+async def test_a_picture_host_we_have_never_heard_of_still_loads(host, local, monkeypatch):
+    # One of its addresses is no use; the public one is.
+    names_resolve_to(monkeypatch, "127.0.0.2", "127.0.0.1")
+    item, picture = await dispatched(f"http://new-picture-host.example:{host.port}/x.png")
+    assert item["last_message"] == "[图片]" and picture["image_ref"]
+    assert (host.hits, local.hits) == (1, 0)
+
+
+@pytest.mark.parametrize("name, loads", [
+    ("chat-img.pddugc.com", True),
+    ("pictures.example", False),                       # the proxy would resolve it, perhaps to the LAN
+    ("pddugc.com.pictures.example", False),
+    ("notpddugc.com", False),
+    ("127.0.0.2", False),                              # a bare fake address names no host at all
+])
+async def test_behind_a_fake_ip_proxy_only_pinduoduos_own_hosts_load(local, monkeypatch, name, loads):
+    # 127.0.0.2 plays the fake address the proxy listens behind.
+    monkeypatch.setattr(picture_guard, "_FAKE_IP", ipaddress.ip_network("127.0.0.2/32"))
+    names_resolve_to(monkeypatch, "127.0.0.2")
+    item, picture = await dispatched(f"http://{name}:{local.port}/x.png")
+    assert local.hits == int(loads)
+    if loads:
+        assert item["last_message"] == "[图片]" and picture["image_ref"]
+    else:
+        assert_unreadable(item, picture)
+
+
+async def test_a_pinduoduo_name_that_resolves_to_the_pc_is_still_refused(local, monkeypatch):
+    names_resolve_to(monkeypatch, "127.0.0.2")         # not in the fake range
+    assert_unreadable(*await dispatched(f"http://chat-img.pddugc.com:{local.port}/x.png"))
+    assert local.hits == 0
+
+
+async def test_feiges_own_downloads_are_unchanged(local):
+    local.body, local.content_type = b"anything", "application/octet-stream"
+    [picture] = await image_fetch.fetch_attachments(
+        [{"kind": "image", "url": f"http://127.0.0.2:{local.port}/x"}], timeout_s=2)
+    assert picture["image_ref"] and picture["mime_type"] == "image/jpeg"
