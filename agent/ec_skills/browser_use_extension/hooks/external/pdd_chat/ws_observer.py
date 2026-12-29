@@ -25,7 +25,7 @@ from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 
 from utils.logger_helper import logger_helper as logger
 
-from . import dom, picture_guard, ws_protocol, ws_session
+from . import dom, picture_guard, platform_notice, ws_protocol, ws_session
 
 CHAT_URL = "https://mms.pinduoduo.com/chat-merchant/index.html"
 _SEEN_MAX = 2000
@@ -145,6 +145,8 @@ class _State:
         # uid -> its messages held behind a picture download, oldest first: (event, item, download)
         self.held: Dict[str, Deque[Tuple[dict, dict, Optional[asyncio.Task]]]] = {}
         self._release_tasks: Set[asyncio.Task] = set()    # strong refs, or the loop may drop them
+        self.notice_tries: Dict[str, int] = {}            # uid -> failed reads behind a platform notice
+        self.notices_done: Dict[str, str] = {}            # uid -> the notice dealt with, while it still waits
 
     def first_time(self, key: str) -> bool:
         if not key or key in self.seen:
@@ -333,12 +335,18 @@ async def _cold_start(client, sid: str, state: _State, reason: str = "cold start
     # can differ from the text the socket gave (a goods card), so skip it by time.
     recent = time.time() - RECENT_DISPATCH_S
     pending = [row for row in rows if row.get("waiting") or row.get("group") == "unTimeout"]
+    platform_notice.forget_answered(state, rows, pending)
     waiting = [row for row in pending
                if row["uid"] not in state.held
                and state.last_text.get(row["uid"]) != (row.get("last_message") or "")
                and state.last_dispatch_at.get(row["uid"], 0) < recent]
     state.last_list = {"rows": len(rows), "waiting": len(pending), "dispatched": len(waiting)}
     for row in waiting:
+        if row["uid"] in state.held or state.last_dispatch_at.get(row["uid"], 0) >= recent:
+            continue                                 # the socket delivered it while we read another row
+        if platform_notice.may_be_platform_notice(row.get("last_message")):
+            await platform_notice.dispatch_behind_notice(client, sid, state, row)
+            continue
         ev = {
             "conversation_id": row["uid"], "customer_name": row.get("name") or "",
             "from_customer": True, "kind": ws_protocol.KIND_TEXT,

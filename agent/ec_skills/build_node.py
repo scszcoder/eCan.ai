@@ -1343,6 +1343,111 @@ def _state_current_event_human_payload(state: dict) -> dict:
     return {}
 
 
+# ── Q&A turn: a reply the model could not give ───────────────────────────────
+# A failed reply node leaves no ``send_chat`` in its result, so a graph that loops
+# until there is one asked again without end (over 100 rounds on one buyer photo
+# the gateway answered with 413).
+_QA_MAX_LLM_FAILURES = 3
+PICTURE_NOT_READ = ("【系统提示】顾客发来的图片没能读取，你看不到它的内容。不要猜测或编造图片内容；"
+                    "请告诉顾客图片没有加载出来，请顾客用文字描述图片里的商品或问题。")
+_QA_GIVE_UP_TEXT = "抱歉，刚才没能处理好您的消息，麻烦您再说一下想咨询的商品或问题。"
+_QA_GIVE_UP_PICTURE_TEXT = "抱歉，您发的图片没有加载出来，麻烦您用文字描述一下图片里的商品或问题。"
+
+
+def _permanent_refusal(exc: BaseException) -> int:
+    """The HTTP status when the server will refuse this same request every time
+    (413 and other 4xx), else 0. Not permanent: 401 (token), 408, 429; nor a
+    402 / billing block, which is about the account and not the request."""
+    from agent.ec_skills.llm_utils.proxy_errors import billing_block_code
+    if billing_block_code(getattr(exc, "code", "")) or billing_block_code(str(exc)):
+        return 0
+    status = getattr(exc, "status_code", None)
+    if not isinstance(status, int):
+        found = re.search(r"Error code: (\d{3})", str(exc))
+        status = int(found.group(1)) if found else 0
+    return status if 400 <= status < 500 and status not in (401, 402, 408, 429) else 0
+
+
+def _buyer_turn(state: dict) -> dict:
+    """The inbound payload of this turn. Taking an inline picture's data out of
+    ``state["input"]`` can leave it unparsable: then just who wrote what."""
+    payload = _state_current_event_human_payload(state)
+    if _is_qa_inbound_payload(payload):            # else it is some other JSON, e.g. the model's own reply
+        return payload
+    raw, found = str(state.get("input") or ""), {}
+    for key in ("customer_id", "customer_name", "latest_message", "latest_message_msg_id"):
+        m = re.search(rf'"{key}"\s*:\s*("(?:[^"\\]|\\.)*")', raw)
+        if m:
+            try:
+                found[key] = json.loads(m.group(1))
+            except ValueError:
+                pass
+    return found
+
+
+def _turn_marks(state: dict) -> dict:
+    """What went wrong in the CURRENT inbound turn (``failures``,
+    ``picture_refused``), kept across the graph's rounds and empty for a new turn."""
+    payload = _buyer_turn(state)
+    turn = [str(payload.get(k) or "") for k in ("customer_id", "latest_message_msg_id", "latest_message")]
+    if not any(turn):
+        turn = [str(state.get("input") or "")[:2000]]
+    attrs = state.get("attributes")
+    if not isinstance(attrs, dict):
+        attrs = state["attributes"] = {}
+    marks = attrs.get("_ecan_turn_marks")
+    if not isinstance(marks, dict) or marks.get("turn") != turn:
+        marks = attrs["_ecan_turn_marks"] = {"turn": turn}
+    return marks
+
+
+def _without_picture(content) -> str:
+    """The text of a multimodal message plus the notice that its picture is missing."""
+    texts = [p.get("text") or "" for p in content if isinstance(p, dict) and p.get("type") == "text"] \
+        if isinstance(content, list) else [str(content or "")]
+    return "\n\n".join([*(t for t in texts if t), PICTURE_NOT_READ])
+
+
+def _managed_task(state: dict, runtime):
+    task = state.get("_managed_task")
+    if task is None and runtime and hasattr(runtime, "context"):
+        task = runtime.context.get("task") or runtime.context.get("managed_task")
+    return task
+
+
+def _clear_failed_status(state: dict, runtime) -> None:
+    """An earlier round of this turn marked the task failed, which hands the turn
+    out again; it now has its reply, so that would be a second one."""
+    status = getattr(_managed_task(state, runtime), "status", None)
+    if status is not None and getattr(status, "state", None) == TaskState.failed:
+        status.state = TaskState.working
+
+
+def _give_up_on_qa_turn(state: dict, runtime, node_name: str) -> bool:
+    """Count one failed model call of a live-chat turn. At the limit put one fixed
+    reply in the result as the ``send_chat`` the graph waits for, and return True."""
+    payload = _buyer_turn(state)
+    if not _is_qa_inbound_payload(payload):
+        return False
+    marks = _turn_marks(state)
+    marks["failures"] = int(marks.get("failures") or 0) + 1
+    if marks["failures"] < _QA_MAX_LLM_FAILURES:
+        return False
+    # The dispatch lists only pictures still loaded, or the text says one was not.
+    picture = bool(marks.get("picture_refused") or payload.get("latest_message_attachments"))
+    reply = {"customer_id": payload.get("customer_id"),
+             "customer_name": payload.get("customer_name") or payload.get("customer_id"),
+             "response_text": _QA_GIVE_UP_PICTURE_TEXT if picture else _QA_GIVE_UP_TEXT}
+    call = {"tool_name": "send_chat", "tool_input": {"input": {
+        "sender_agent_id": "", "recipient_agent_id": "",      # filled in by the MCP node
+        "message": json.dumps(reply, ensure_ascii=False)}}}
+    state["result"] = {"llm_result": call, **call}
+    _clear_failed_status(state, runtime)
+    logger.error(f"[LLM Node] {node_name}: {marks['failures']} failed model calls for one buyer turn; "
+                 f"sending the fixed reply instead of asking again")
+    return True
+
+
 def _augment_send_chat_reply_with_source_turn(actual_tool_input, state: dict):
     """Attach source customer-bubble metadata to Q&A send_chat replies.
 
@@ -1534,6 +1639,7 @@ def _reset_qa_history_on_customer_change(
         # runaway-loop cap (in the MCP auto-select node) measures THIS turn's iterations, not a
         # carryover. Unconditional (even when no history reset) so it always tracks the fresh turn.
         attrs["_ecan_toolselect_iters"] = 0
+        attrs.pop("_ecan_turn_marks", None)
         return did_reset
     except Exception as exc:
         if logger_ is not None:
@@ -3859,6 +3965,7 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
         use_thinking: bool,
         raw_provider_name: str | None,
         allow_default_openai: bool,
+        media_turn: bool = False,
     ):
         # --- Lambda proxy shortcut ---
         # 2026-05-19: previously rebuilt the ChatOpenAI client on EVERY invocation
@@ -3876,11 +3983,16 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
             if not proxy_cfg:
                 return None
             from agent.ec_skills.lambda_proxy_langchain import create_lambda_proxy_langchain
+            _endpoint = proxy_cfg['endpoint']
+            if media_turn:
+                # The normal route refuses a body with a picture in it (413).
+                from agent.ec_skills.llm_utils.media_route import proxy_media_endpoint
+                _endpoint = proxy_media_endpoint(_endpoint)
             _now_proxy = time.time()
             _proxy_key = (
                 f"lambda_proxy|{provider_name or 'openai'}|"
                 f"{model_name_value or 'gpt-4o'}|"
-                f"{(proxy_cfg.get('endpoint') or '').rstrip('/')}|"
+                f"{(_endpoint or '').rstrip('/')}|"
                 f"{proxy_cfg.get('user_id') or ''}|"
                 f"{temperature_value}"
             )
@@ -3889,12 +4001,13 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
                 _cached_at, _cached_llm = _cached_proxy
                 if _now_proxy - _cached_at < _LLM_CACHE_TTL_SECONDS:
                     return _cached_llm
-            logger.info(f"[LLM Node] Using Lambda proxy for {provider_name}/{model_name_value} ({reason})")
+            logger.info(f"[LLM Node] Using Lambda proxy for {provider_name}/{model_name_value} "
+                        f"({reason}) at {_endpoint}")
             _llm = create_lambda_proxy_langchain(
                 provider=provider_name or 'openai',
                 model=model_name_value or 'gpt-4o',
                 user_id=proxy_cfg['user_id'],
-                lambda_endpoint=proxy_cfg['endpoint'],
+                lambda_endpoint=_endpoint,
                 auth_token=proxy_cfg['auth_token'],
                 temperature=temperature_value,
             )
@@ -4316,8 +4429,11 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
                             1 for p in _mm_content
                             if isinstance(p, dict) and p.get("type") == "image_url"
                         )
-                        messages[-1] = HumanMessage(content=_mm_content)
-                        _turn_media = True
+                        # Refused in an earlier round of this turn: the same request
+                        # would be refused again.
+                        _turn_media = not _turn_marks(state).get("picture_refused")
+                        messages[-1] = HumanMessage(content=_mm_content if _turn_media else "\n\n".join(
+                            p["text"] for p in _mm_content if p.get("type") == "text"))
 
                         # ── Critical: strip inlined data URIs from the text
                         # streams now that the image is properly delivered as
@@ -4404,6 +4520,17 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
                 except Exception as _strip_exc:
                     logger.warning(f"[multimodal-llm-node] node={node_name}: vision off, "
                                    f"data_uri strip failed: {_strip_exc}")
+
+            if not _turn_media and isinstance(messages[-1], HumanMessage) and isinstance(messages[-1].content, str):
+                if _turn_marks(state).get("picture_refused"):
+                    messages[-1] = HumanMessage(content=f"{messages[-1].content}\n\n{PICTURE_NOT_READ}")
+                try:
+                    from knowledge.ks.agent_bridge import earlier_picture_note
+                    _earlier = earlier_picture_note(state)
+                    if _earlier:
+                        messages[-1] = HumanMessage(content=f"{messages[-1].content}\n\n{_earlier}")
+                except Exception as _ep_exc:
+                    logger.warning(f"[LLM Node] {node_name}: earlier picture not described: {_ep_exc}")
 
             _t_stage = _time.perf_counter()
             run_pre_llm_hook(full_node_name, agent, state, prompt_src="local", prompt_data=messages)
@@ -4582,6 +4709,7 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
                     use_thinking=node_use_thinking,
                     raw_provider_name=raw_provider,
                     allow_default_openai=not bool(raw_provider),
+                    media_turn=_turn_media,
                 )
 
                 _perf_llm(
@@ -4598,6 +4726,7 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
                 logger.error(f"[build_llm_node] {err}")
                 send_skill_editor_log("error", f"[build_llm_node] {err}")
                 state['error'] = err
+                _give_up_on_qa_turn(state, runtime, node_name)
                 return state
 
             # ── Native function-calling pilot: bind MCP tool schemas ──
@@ -4612,6 +4741,7 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
             # Track for the bridge below — set on the *outer* function scope so
             # the post-invoke overlay knows whether to look at tool_calls.
             _native_tc_active = False
+            _bound_tools = None
             try:
                 _gate = _should_use_native_tool_calls(skill_name, _mainwin, inputs)
                 if not _gate:
@@ -4661,6 +4791,7 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
                                 try:
                                     llm = llm.bind_tools(_function_tools, tool_choice="auto")
                                     _native_tc_active = True
+                                    _bound_tools = _function_tools
                                     _native_tool_call_metric_inc("bind_succeeded")
                                     logger.info(
                                         f"[NativeToolCalls] bound {len(_function_tools)} "
@@ -5347,33 +5478,67 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
                     except Exception as e:
                         logger.warning(f"[LLM_GUARDRAIL] Failed to start timer: {e}")
                 
+                # Where this turn's picture is in what is sent (None: not sent this round).
+                _picture_at = next((i for i in reversed(range(len(recent_context)))
+                                    if recent_context[i] is messages[-1]), None) if _turn_media else None
+
+                def _ask_without_picture(refusal: BaseException):
+                    """The server refuses this picture for good: ask once more as a
+                    text turn (normal route, the node's own model) that says so."""
+                    nonlocal llm, _turn_media, _turn_modality
+                    logger.warning(f"[LLM Node] {node_name}: the picture request was refused "
+                                   f"({type(refusal).__name__}: {str(refusal)[:200]}); asking once without it")
+                    _turn_marks(state)["picture_refused"] = True
+                    recent_context[_picture_at] = HumanMessage(
+                        content=_without_picture(recent_context[_picture_at].content))
+                    _turn_media, _turn_modality = False, ""
+                    llm = _build_runtime_llm(
+                        provider_name=prov,
+                        model_name_value=model_name,
+                        api_key_value=key,
+                        host_value=(api_host or "").strip(),
+                        temperature_value=temperature,
+                        use_thinking=node_use_thinking,
+                        raw_provider_name=raw_provider,
+                        allow_default_openai=not bool(raw_provider),
+                    )
+                    if _bound_tools:
+                        llm = llm.bind_tools(_bound_tools, tool_choice="auto")
+                    _ks_check_llm(state, llm, llm_provider, full_node_name)
+                    return _invoke_hybrid(llm, effective_timeout)
+
                 # Execute LLM call with optional hard timeout
-                if use_hard_timeout:
-                    log_msg = f"[LLM_HARD_TIMEOUT] Using hard timeout ({effective_timeout}s) - will cancel on timeout"
-                    logger.info(log_msg)
-                    send_skill_editor_log("log", log_msg)
-                    try:
-                        # Use the same caller-side hard stop as the normal
-                        # async path; provider ``ainvoke`` wrappers can block
-                        # their worker event loop, which prevents inner
-                        # ``asyncio.wait_for`` cancellation from firing.
-                        response = _invoke_async_with_thread_timeout(llm, effective_timeout)
-                    except TimeoutError as exc:
-                        error_msg = f"LLM call timed out after {effective_timeout}s (hard timeout)"
-                        logger.error(f"[LLM_HARD_TIMEOUT] {error_msg}")
-                        send_skill_editor_log("error", error_msg)
-                        # Record failure if task available
+                try:
+                    if use_hard_timeout:
+                        log_msg = f"[LLM_HARD_TIMEOUT] Using hard timeout ({effective_timeout}s) - will cancel on timeout"
+                        logger.info(log_msg)
+                        send_skill_editor_log("log", log_msg)
                         try:
-                            task = state.get('_managed_task')
-                            if task is None and runtime and hasattr(runtime, 'context'):
-                                task = runtime.context.get('task') or runtime.context.get('managed_task')
-                            if task and hasattr(task, 'record_failure'):
-                                task.record_failure()
-                        except Exception:
-                            pass
-                        raise TimeoutError(error_msg) from exc
-                else:
-                    response = _invoke_hybrid(llm, effective_timeout)
+                            # Use the same caller-side hard stop as the normal
+                            # async path; provider ``ainvoke`` wrappers can block
+                            # their worker event loop, which prevents inner
+                            # ``asyncio.wait_for`` cancellation from firing.
+                            response = _invoke_async_with_thread_timeout(llm, effective_timeout)
+                        except TimeoutError as exc:
+                            error_msg = f"LLM call timed out after {effective_timeout}s (hard timeout)"
+                            logger.error(f"[LLM_HARD_TIMEOUT] {error_msg}")
+                            send_skill_editor_log("error", error_msg)
+                            # Record failure if task available
+                            try:
+                                task = state.get('_managed_task')
+                                if task is None and runtime and hasattr(runtime, 'context'):
+                                    task = runtime.context.get('task') or runtime.context.get('managed_task')
+                                if task and hasattr(task, 'record_failure'):
+                                    task.record_failure()
+                            except Exception:
+                                pass
+                            raise TimeoutError(error_msg) from exc
+                    else:
+                        response = _invoke_hybrid(llm, effective_timeout)
+                except Exception as _call_exc:
+                    if _picture_at is None or not _permanent_refusal(_call_exc):
+                        raise
+                    response = _ask_without_picture(_call_exc)
 
                 # A reply meant as JSON that no repair can read is asked for once
                 # more, with the parse error: a 6 KB report reply that left a list
@@ -5578,6 +5743,9 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
                     pass
 
                 _promote_llm_output(state, node_name)
+                if (_turn_marks(state).get("failures")
+                        and (state.get("result") or {}).get("tool_name") == "send_chat"):
+                    _clear_failed_status(state, runtime)
 
                 logger.debug(f"llm_node finished..... {_format_state_log(state)}")
 
@@ -5782,6 +5950,7 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
                         f"[LIVE-CHAT-LEDGER] qa_llm_failed handling failed: "
                         f"{_qa_fail_log_err}"
                     )
+                _give_up_on_qa_turn(state, runtime, node_name)
         else:
             # Cloud worker / no-agent mode: state["messages"] is empty (no GUI agent_id).
             # Still invoke the LLM with the already-formatted base prompts so the graph
@@ -9657,6 +9826,7 @@ def build_pend_event_node(config_metadata: dict, node_name: str, skill_name: str
                     # (千牛 alpha 2026-10-08: "一开始行后来不行了", "一对二卡死").
                     if isinstance(state, dict) and isinstance(state.get("attributes"), dict):
                         state["attributes"]["_ecan_toolselect_iters"] = 0
+                        state["attributes"].pop("_ecan_turn_marks", None)
                     break
 
             # If this is a send_chat confirmation during async A2A, skip it and continue waiting

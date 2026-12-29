@@ -5,6 +5,8 @@ never noise (Feige learnt this when a customer literally typed "转人工").
 """
 from __future__ import annotations
 
+from .platform_notice import is_platform_notice
+
 _NOISE = (
     ("transfer_button", "转移会话"),
     ("unread_hint", "“未读”表示对方尚未阅读您的消息"),
@@ -26,4 +28,4 @@ def first_system_row_match(item: dict, resolved: dict | None = None) -> str | No
     for reason, marker in _NOISE:
         if marker in text:
             return reason
-    return None
+    return "platform_notice" if is_platform_notice(text) else None

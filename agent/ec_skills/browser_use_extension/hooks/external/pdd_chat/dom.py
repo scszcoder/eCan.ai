@@ -80,7 +80,8 @@ THREAD_JS = r"""(() => {
     const box = li.querySelector('.msg-content-box');
     const card = li.querySelector('.good-card, .commonCard');
     const img = card ? null : li.querySelector('.msg-content img, .image-msg img');
-    out.push({msg_id: id, who, text: box ? text(box) : text(card || sys || li),
+    // Without a text box a picture message has no words, only the row's name and time.
+    out.push({msg_id: id, who, text: box ? text(box) : (img ? '' : text(card || sys || li)),
               card: card ? text(card) : '', image: img ? img.src : '',
               time: text(li.querySelector('.message-time'))});
   });

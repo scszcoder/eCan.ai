@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from typing import Any, Dict, Optional
 
@@ -244,7 +245,12 @@ def _unwrap_turn_query(query: str) -> tuple:
         m = _DATA_URI_RE.search(query)
         uri = m.group(0) if m else ""
     where = "query"
-    if not uri and "无法加载" not in said:    # else an earlier photo would pass for this one
+    if not uri and isinstance(turn.get("earlier_picture"), dict):
+        # The front desk says which earlier picture this turn follows up on, if any.
+        from agent.ec_skills.llm_utils.llm_utils import _resolve_attachment_data_uri
+        uri = _resolve_attachment_data_uri(turn["earlier_picture"])
+        where = "an earlier turn"
+    elif not uri and "无法加载" not in said:    # else an earlier photo would pass for this one
         # The query was written from the turn text with the picture stripped:
         # the answering node remembered the buyer's picture (turn_pictures.py).
         cid = turn.get("customer_id") if isinstance(turn, dict) else ""
@@ -306,7 +312,9 @@ def _turn_picture_desc(state: Any) -> str:
         return ""
     try:
         uri, where = _turn_picture_uri(state)
-        if not uri or "," not in uri:
+        if not uri:
+            return _earlier_picture_desc(state)
+        if "," not in uri:
             return ""
         import base64
         from knowledge.ks.product_images import describe_bytes
@@ -316,6 +324,38 @@ def _turn_picture_desc(state: Any) -> str:
     except Exception as e:
         logger.warning(f"[KS] buyer picture not described: {type(e).__name__}: {e}")
     return ""
+
+
+# Describing an earlier picture is a help, not the answer: the turn does not wait longer.
+_EARLIER_PICTURE_WAIT_S = 20.0
+
+
+def _earlier_picture_desc(state: Any) -> str:
+    """What the picture this turn follows up on shows (the front desk's
+    ``earlier_picture``), or "". Asked for once per turn."""
+    from agent.ec_skills.build_node import _buyer_turn, _turn_marks
+    earlier = _buyer_turn(state).get("earlier_picture")
+    if not isinstance(earlier, dict) or not earlier.get("image_ref"):
+        return ""
+    marks = _turn_marks(state)
+    if "earlier_picture_desc" not in marks:
+        from agent.ec_skills.llm_utils.llm_utils import _resolve_attachment_data_uri
+        from utils.log_scope import wrap_context
+        uri, got = _resolve_attachment_data_uri(earlier), []
+        if uri:
+            t = threading.Thread(target=wrap_context(lambda: got.append(_describe_uri(uri, "an earlier turn"))),
+                                 name="earlier-picture", daemon=True)
+            t.start()
+            t.join(_EARLIER_PICTURE_WAIT_S)
+        marks["earlier_picture_desc"] = got[0] if got else ""
+    return marks["earlier_picture_desc"]
+
+
+def earlier_picture_note(state: Any) -> str:
+    """The line that tells the answering model about the buyer's earlier picture, or ""."""
+    desc = _earlier_picture_desc(state)
+    return (f"【顾客几分钟前发过一张图片】图片内容：{desc}。"
+            f"这条消息很可能还在说图片里的商品，请结合图片回答；如果明显在问别的，就不用管图片。") if desc else ""
 
 
 def _has_product_knowledge(svc) -> bool:

@@ -24,6 +24,7 @@ process for now; per-store processes are the path to both on one machine.
 | `ws_protocol.py` | decode a titan frame (gzip JSON) into normalized chat events |
 | `ws_observer.py` | attach to the chat tab, dispatch each buyer message to the front desk; cold-start pass over conversations already waiting |
 | `picture_guard.py` | which addresses a buyer's picture link may reach, and what counts as a picture |
+| `platform_notice.py` | the platform's own notices in the sidebar (机器人已暂停接待…): recognised, and the buyer's unanswered message read from the conversation instead |
 | `dom.py` | list conversations, open one, read the thread, type + click Send; chat-tab resolver |
 | `site_tools.py` | `pdd_list_sessions`, `pdd_open_session`, `pdd_get_chat_thread`, `pdd_send_message` controller actions |
 | `runner_bridge.py` | what the platform reads (`live_chat_dispatch.runner_bridge()`) |
