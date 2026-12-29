@@ -1791,6 +1791,12 @@ def _build_assignment_payload(item: dict, tab_id: str, cfg: DispatchConfig, stor
                 total_bytes,
             )
             payload["latest_message_attachments"] = cleaned
+    if getattr(_live_chat_bridge(), "follows_up_on_pictures", False):
+        # Always present on such a site; {} says no earlier picture applies.
+        from agent.ec_skills.turn_pictures import earlier_picture
+        payload["earlier_picture"] = earlier_picture(
+            _store, item["customer_id"], last_msg, payload.get("latest_message_attachments") or [],
+            (item.get("product_context") or {}).get("goods_id") or "")
     for extra_key in cfg.assignment_extra_fields:
         ek = str(extra_key)
         if ek and ek in item and ek not in payload:

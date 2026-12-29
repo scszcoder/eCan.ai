@@ -320,6 +320,29 @@ def _resolve_attachment_data_uri(entry: dict) -> str:
     return ""
 
 
+# A chat-panel upload keeps its detail unless the direct route (~6 MB) would refuse it.
+_UPLOAD_MAX_CHARS = 4 * 1024 * 1024
+
+
+def _picture_for_model(data_uri: str, max_chars: int | None = None) -> str:
+    """*data_uri*, or a smaller JPEG of it when it is longer than *max_chars*
+    (default: what the proxy's normal route takes). Unchanged when it can't be read."""
+    from agent.ec_skills.llm_utils.media_route import NORMAL_ROUTE_MAX_BYTES
+    if len(data_uri) <= (max_chars or NORMAL_ROUTE_MAX_BYTES):
+        return data_uri
+    try:
+        from knowledge.ks.product_images import _jpeg_for_model
+        raw = base64.b64decode(data_uri.split(",", 1)[1])
+        small = _jpeg_for_model(raw)
+        if len(small) >= len(raw):
+            return data_uri
+        logger.info(f"[multimodal] picture made smaller for the model: {len(raw)} -> {len(small)} bytes")
+        return "data:image/jpeg;base64," + base64.b64encode(small).decode("ascii")
+    except Exception as exc:
+        logger.warning(f"[multimodal] picture sent as it is, not resized: {type(exc).__name__}: {exc}")
+        return data_uri
+
+
 def _strip_data_uri_noise(text: str) -> str:
     """Remove ``"data_uri": "data:image/...;base64,..."`` blobs from a JSON-ish
     text string.
@@ -512,7 +535,7 @@ def prep_multi_modal_content(
                         pending_image_parts.append({
                             "type": "image_url",
                             "image_url": {
-                                "url": data_uri,
+                                "url": _picture_for_model(data_uri),
                                 "detail": "auto",
                             },
                         })
@@ -557,7 +580,8 @@ def prep_multi_modal_content(
                         user_content.append({
                             "type": "image_url",
                             "image_url": {
-                                "url": f"data:{mime_type};base64,{file_data}",
+                                "url": _picture_for_model(
+                                    f"data:{mime_type};base64,{file_data}", _UPLOAD_MAX_CHARS),
                             },
                         })
                         image_part_count += 1

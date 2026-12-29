@@ -53,6 +53,18 @@ class SelectorTests(unittest.TestCase):
     def run_js(self, js):
         return json.loads(self.page.evaluate(js))
 
+    def test_an_emoji_does_not_make_a_text_a_picture_and_a_picture_has_no_words(self):
+        page = self._browser.new_page()
+        page.set_content("""<div id="msgListContainer"><ul>
+ <li id="middlePanel_list_1" class="onemsg"><div class="buyer-item"><div currentuid="1"><div class="msg-content">
+  <p class="msg-content-box">有大码吗<img src="https://img/smile.png"></p></div></div></div></li>
+ <li id="middlePanel_list_2" class="onemsg"><div class="buyer-item"><span class="name">S*n</span><div currentuid="1">
+  <div class="msg-content image-msg"><img src="https://img/photo.jpeg"></div></div></div></li></ul></div>""")
+        got = json.loads(page.evaluate(dom.THREAD_JS))["messages"]
+        page.close()
+        self.assertEqual([m["text"] for m in got], ["有大码吗", ""])
+        self.assertEqual(got[1]["image"], "https://img/photo.jpeg")
+
     def test_sessions_by_uid_one_row_each(self):
         rows = self.run_js(dom.LIST_SESSIONS_JS)
         self.assertEqual([r["uid"] for r in rows], ["1000000000001", "1000000000002"])

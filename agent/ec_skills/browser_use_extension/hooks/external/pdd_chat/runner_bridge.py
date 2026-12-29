@@ -38,6 +38,8 @@ class PddRunnerBridge:
     # One chat page per account: a second chat tab logs in again and freezes the
     # first ("账户在别处登录"), so dispatch must never open per-conversation tabs.
     single_chat_page = True
+    # A message shortly after a picture is answered with that picture in mind.
+    follows_up_on_pictures = True
 
     site_adapter_preset = DEFAULT_SITE_ADAPTER
     ws_observer = ws_observer

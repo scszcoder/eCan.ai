@@ -10,6 +10,7 @@ import ipaddress
 import json
 import queue
 import sys
+import time
 import types
 
 import aiohttp
@@ -19,9 +20,10 @@ from PIL import Image
 
 from agent.ec_skills import live_chat_dispatch as lcd
 from agent.ec_skills import live_chat_turns as turns
+from agent.ec_skills import turn_pictures
 from agent.ec_skills.browser_use_extension import event_monitor as em
 from agent.ec_skills.browser_use_extension.hooks.external.feige_chat import image_fetch, image_store
-from agent.ec_skills.browser_use_extension.hooks.external.pdd_chat import dom, picture_guard
+from agent.ec_skills.browser_use_extension.hooks.external.pdd_chat import dom, picture_guard, platform_notice, system_message_filter
 from agent.ec_skills.browser_use_extension.hooks.external.pdd_chat import runner_bridge as rb
 from agent.ec_skills.browser_use_extension.hooks.external.pdd_chat import ws_observer as wo
 from agent.ec_skills.browser_use_extension.hooks.external.qianniu_chat import runner_bridge as qianniu_bridge
@@ -29,6 +31,7 @@ from agent.ec_skills.browser_node.multimodal import _resolve_attachment_data_uri
 from agent.ec_skills.llm_utils.llm_utils import prep_multi_modal_content
 from agent.ec_skills.node_runtime import frontdesk_dispatch as fd
 from agent.ec_tasks import resume, runner
+from knowledge.ks import agent_bridge, product_images
 from tests.test_pdd_ws_protocol import BUYER, SHOP, chat
 
 UID = BUYER["uid"]
@@ -541,3 +544,330 @@ async def test_feiges_own_downloads_are_unchanged(local):
     [picture] = await image_fetch.fetch_attachments(
         [{"kind": "image", "url": f"http://127.0.0.2:{local.port}/x"}], timeout_s=2)
     assert picture["image_ref"] and picture["mime_type"] == "image/jpeg"
+
+
+# ── a platform notice in the sidebar ─────────────────────────────────────────
+
+NOTICE = "消费者寻求商品推荐，机器人担心回答不好，已暂停接待，请人工及时跟进"
+
+
+class Conversations(Page):
+    """A page with several conversations; a real click on a row opens it."""
+
+    def __init__(self, rows, threads, showing):
+        super().__init__(rows, threads[showing])
+        self.threads, self.opened = threads, []
+
+    async def send_raw(self, method, params=None, session_id=None):
+        js = (params or {}).get("expression", "")
+        for uid in self.threads:
+            if js == dom.row_point_js(uid):
+                self.thread = self.threads[uid]
+                self.opened.append(uid)
+                return {"result": {"value": json.dumps({"ok": True, "x": 1, "y": 1})}}
+        if js == dom.THREAD_JS or js == dom.LIST_SESSIONS_JS:
+            return await super().send_raw(method, {"expression": js}, session_id)
+        return {"result": {"value": "{}"}}
+
+
+def notice_row(text=NOTICE):
+    return {"uid": UID, "last_message": text, "waiting": True}
+
+
+def said(who, content, msg_id):
+    return {"msg_id": msg_id, "who": who, "text": content}
+
+
+@pytest.fixture
+def no_wait(monkeypatch):
+    async def settle():
+        return None
+    monkeypatch.setattr(platform_notice, "_settle", settle)
+
+
+@pytest.mark.parametrize("notice", [
+    NOTICE, "消费者情绪激动，请人工客服尽快处理", "消费者发起了退款，请及时处理", "消费者催促您尽快回复", "机器人无法回答该问题，已停止接待"])
+async def test_the_buyers_message_behind_a_notice_is_dispatched_not_the_notice(notice):
+    state, sent = observer()
+    page = Page([notice_row(notice)], {"uid": UID, "messages": [
+        said("customer", "在吗", "m1"), said("agent", "在的", "m2"),
+        said("customer", "有大码吗", "m3"), said("system", notice, "m4"), said("customer", notice, "m5")]})
+    await wo._cold_start(page, "s", state)
+    state.last_dispatch_at.clear()                          # long ago
+    await wo._cold_start(page, "s", state)
+    state.on_frame(text("有大码吗", "m3"))                   # and the socket's copy of it
+    assert [(i["last_message"], i["msg_id"]) for i in sent] == [("有大码吗", "m3")]
+
+
+async def test_a_question_the_socket_already_gave_is_not_asked_again_behind_a_notice():
+    state, sent = observer()
+    state.on_frame(text("有大码吗", "m3"))
+    state.last_dispatch_at[UID] = 0.0
+    page = Page([notice_row()], {"uid": UID, "messages": [said("customer", "有大码吗", "m3"),
+                                                         said("system", NOTICE, "m4")]})
+    await wo._cold_start(page, "s", state)
+    assert [i["last_message"] for i in sent] == ["有大码吗"]
+
+
+async def test_another_conversation_is_opened_to_read_it_but_never_during_a_reply(no_wait):
+    state, sent = observer()
+    page = Conversations([notice_row()], {
+        UID: {"uid": UID, "messages": [said("customer", "有大码吗", "m3")]},
+        OTHER["uid"]: {"uid": OTHER["uid"], "messages": [said("customer", "别人的话", "x1")]}}, OTHER["uid"])
+    lock = platform_notice.get_lock()
+    assert lock.try_acquire(OTHER["uid"], None)
+    try:
+        await wo._cold_start(page, "s", state)
+        assert page.opened == [] and sent == []
+    finally:
+        lock.release(OTHER["uid"], None)
+    await wo._cold_start(page, "s", state)
+    assert [i["last_message"] for i in sent] == ["有大码吗"]
+    assert not lock.holder(None)
+
+
+async def test_a_buyer_whose_words_cannot_be_read_is_asked_once(no_wait):
+    state, sent = observer()
+    page = Page([notice_row()], {"uid": OTHER["uid"], "messages": [said("customer", "别人的话", "x1")]})
+    for _ in range(6):
+        await wo._cold_start(page, "s", state)
+        state.last_dispatch_at.pop(UID, None)
+    assert [i["last_message"] for i in sent] == [platform_notice.UNREAD_MESSAGE]
+
+
+def two_conversations(**row):
+    return Conversations([{**notice_row(), **row}], {
+        UID: {"uid": UID, "messages": [said("customer", "有大码吗", "m3")]},
+        OTHER["uid"]: {"uid": OTHER["uid"], "messages": [said("customer", "别人的话", "x1")]}}, OTHER["uid"])
+
+
+async def test_a_reply_to_the_same_buyer_cannot_share_the_lock_of_a_notice_read(monkeypatch):
+    # The lock is re-entrant per key: a reply holding it under the same key would
+    # have been left unprotected when the read released it, and gone to whoever is
+    # opened next.
+    state, sent = observer()
+    lock, tried = platform_notice.get_lock(), []
+
+    async def a_reply_starts():
+        tried.append(lock.try_acquire(UID, None))
+    monkeypatch.setattr(platform_notice, "_settle", a_reply_starts)
+    try:
+        await wo._cold_start(two_conversations(), "s", state)
+        assert tried == [False] and [i["last_message"] for i in sent] == ["有大码吗"]
+        assert not lock.holder(None)
+    finally:
+        lock.release("", None)
+
+
+async def test_a_reply_being_typed_to_the_same_buyer_keeps_its_lock(no_wait):
+    state, sent = observer()
+    lock, page = platform_notice.get_lock(), two_conversations()
+    assert lock.try_acquire(UID, None)
+    try:
+        await wo._cold_start(page, "s", state)
+        assert (page.opened, sent, lock.holder(None)) == ([], [], UID)
+    finally:
+        lock.release(UID, None)
+
+
+async def test_a_page_that_hangs_gives_the_lock_back(no_wait, monkeypatch):
+    async def hangs(*a, **k):
+        await asyncio.sleep(30)
+    monkeypatch.setattr(dom, "open_conversation", hangs)
+    monkeypatch.setattr(platform_notice, "_READ_LIMIT_S", 0.05)
+    state, sent = observer()
+    await wo._cold_start(two_conversations(), "s", state)
+    assert sent == [] and not platform_notice.get_lock().holder(None)
+
+
+async def test_a_missed_message_is_still_read_after_the_page_was_busy(no_wait):
+    state, sent = observer()
+    state.last_dispatch_at[UID] = time.time() - 3600
+    lock, page = platform_notice.get_lock(), two_conversations()
+    assert lock.try_acquire(OTHER["uid"], None)
+    try:
+        for _ in range(5):
+            await wo._cold_start(page, "s", state)
+    finally:
+        lock.release(OTHER["uid"], None)
+    assert sent == []
+    await wo._cold_start(page, "s", state)
+    assert [i["last_message"] for i in sent] == ["有大码吗"]
+
+
+@pytest.mark.parametrize("dispatched_s_ago, replied, asked", [
+    (3600, False, True), (90, True, True), (90, False, False)])
+async def test_an_unreadable_buyer_is_asked_unless_their_message_is_being_answered(
+        no_wait, monkeypatch, dispatched_s_ago, replied, asked):
+    state, sent = observer()
+    at = state.last_dispatch_at[UID] = time.time() - dispatched_s_ago
+    monkeypatch.setattr(wo, "_ECHOES", {UID: [("在的", at + 5 if replied else at - 5)]})
+    page = Page([notice_row()], {"uid": OTHER["uid"], "messages": []})
+    for _ in range(5):
+        await wo._cold_start(page, "s", state)
+    assert [i["last_message"] for i in sent] == [platform_notice.UNREAD_MESSAGE] * asked
+    if not asked:                                           # not given up on either
+        page.thread = {"uid": UID, "messages": [said("customer", "有大码吗", "m3")]}
+        await wo._cold_start(page, "s", state)
+        assert [i["last_message"] for i in sent] == ["有大码吗"]
+
+
+async def test_the_same_notice_after_an_answer_stands_for_a_new_message():
+    state, sent = observer()
+    page = Page([notice_row()], {"uid": UID, "messages": [said("customer", "有大码吗", "m3")]})
+    await wo._cold_start(page, "s", state)
+    page.rows = [{"uid": UID, "last_message": "有的"}]       # answered
+    await wo._cold_start(page, "s", state)
+    state.last_dispatch_at[UID] = 0.0
+    page.rows = [notice_row()]
+    page.thread["messages"] += [said("agent", "有的", "m4"), said("customer", "多少钱", "m5")]
+    await wo._cold_start(page, "s", state)
+    assert [i["last_message"] for i in sent] == ["有大码吗", "多少钱"]
+
+
+async def test_words_with_an_emoji_behind_a_notice_stay_words(cdn):
+    state, sent = observer()
+    page = Page([notice_row()], {"uid": UID, "messages": [
+        {**said("customer", "有大码吗", "m3"), "image": cdn + "/pic/emoji"},
+        {**said("customer", "", "m4"), "image": cdn + "/pic/1"}]})
+    await wo._cold_start(page, "s", state)
+    await until(lambda: len(sent) == 2)
+    assert [i["last_message"] for i in sent] == ["有大码吗", "[图片]"]
+    assert "last_message_attachments" not in sent[0] and sent[1]["last_message_attachments"][0]["image_ref"]
+
+
+async def test_a_row_the_socket_answered_for_while_another_was_read_is_skipped(monkeypatch):
+    state, sent = observer()
+
+    async def socket_delivers():
+        state.on_frame(text("还有货吗", "b1", buyer=OTHER))
+    monkeypatch.setattr(platform_notice, "_settle", socket_delivers)
+    page = two_conversations()
+    page.rows.append({"uid": OTHER["uid"], "last_message": "还有货吗", "waiting": True})
+    await wo._cold_start(page, "s", state)
+    assert [(i["customer_id"], i["last_message"]) for i in sent] == [(OTHER["uid"], "还有货吗"), (UID, "有大码吗")]
+
+
+@pytest.mark.parametrize("words", ["机器人无法识别该消息，请人工接待", "机器人根本不能解决问题，我要人工处理"])
+async def test_words_that_may_be_a_notice_are_looked_up_in_the_conversation(words):
+    for who, expected in (("system", "有大码吗"), ("customer", words)):
+        state, sent = observer()
+        page = Page([notice_row(words)], {"uid": UID, "messages": [
+            said("customer", "有大码吗", "m3"), said(who, words, "m4")]})
+        await wo._cold_start(page, "s", state)
+        assert [i["last_message"] for i in sent][-1] == expected
+
+
+def test_the_same_words_typed_by_a_buyer_reach_the_agent_from_the_socket():
+    state, sent = observer()
+    state.on_frame(text(NOTICE, "m1"))
+    assert [i["last_message"] for i in sent] == [NOTICE]
+    assert system_message_filter.first_system_row_match(sent[0]) is None
+    assert system_message_filter.first_system_row_match({"last_message": NOTICE}) == "platform_notice"
+
+
+@pytest.mark.parametrize("words", ["机器人别回了，请人工处理一下", "请人工尽快回复我", "是人工还是机器人", "消费者权益你们懂吗", "消费者协会见，请尽快处理",
+                                   "有大码吗", ""])
+def test_a_buyers_own_words_are_not_a_notice(words):
+    assert not platform_notice.is_platform_notice(words)
+
+
+# ── the messages after a picture ─────────────────────────────────────────────
+
+@pytest.fixture
+def desk(monkeypatch):
+    turn_pictures._shown.clear()
+    turn_pictures._recent.clear()
+    yield FrontDesk(monkeypatch)
+    turn_pictures._shown.clear()
+    turn_pictures._recent.clear()
+
+
+async def after_a_picture(desk, cdn, *frames, before=lambda: None):
+    """The payloads of a turn with a picture, answered, and of the turns after it."""
+    state, waiting = queued_observer()
+    state.on_frame(photo(cdn + "/pic/1", "p1"))
+    await until(lambda: state.stats["dispatched"] == 1)
+    [item] = waiting.items()
+    await desk.take(item)
+    assert len(model_pictures(desk.payloads[0])) == 1        # the model step remembers it too
+    turns.note_delivered([UID], "p1", "[图片]")
+    before()
+    for frame in frames:
+        done = state.stats["dispatched"]
+        state.on_frame(frame)
+        await until(lambda: state.stats["dispatched"] > done)
+        for item in waiting.items():
+            await desk.take(item)
+    return desk.payloads
+
+
+def described(monkeypatch, words="蓝色条纹男士衬衫"):
+    asked = []
+    monkeypatch.setattr(product_images, "describe_bytes", lambda data, ask=None: asked.append(data) or words)
+    return asked
+
+
+def qa_state(payload):
+    return {"input": json.dumps(payload, ensure_ascii=False), "attributes": {}}
+
+
+async def test_a_follow_up_is_searched_and_answered_with_the_earlier_picture(cdn, desk, monkeypatch):
+    asked = described(monkeypatch)
+    first, follow_up = await after_a_picture(desk, cdn, text("给我父亲", "t1"))
+    assert first["earlier_picture"] == {} and "latest_message_attachments" not in follow_up
+    state = qa_state(follow_up)
+    assert agent_bridge.scope_from_state(state)["image_desc"] == "蓝色条纹男士衬衫"
+    assert "蓝色条纹男士衬衫" in agent_bridge.earlier_picture_note(state)
+    assert len(asked) == 1                                  # looked at once in a turn
+    said_, uri = agent_bridge._unwrap_turn_query(state["input"])
+    assert said_ == "给我父亲" and uri.startswith("data:image/")
+
+
+def card(goods_id="77"):
+    return chat({"from": BUYER, "to": SHOP, "type": 0, "content": "https://x/goods", "msg_id": "g1",
+                 "template_name": "user_goods_card",
+                 "info": {"goods_info": {"goods_id": goods_id, "goods_name": "睡衣", "total_amount": 5990}}})
+
+
+def assert_no_earlier_picture(payload, monkeypatch):
+    described(monkeypatch)
+    assert payload["earlier_picture"] == {}
+    assert "image_desc" not in agent_bridge.scope_from_state(qa_state(payload))
+    assert agent_bridge.earlier_picture_note(qa_state(payload)) == ""
+    assert agent_bridge._unwrap_turn_query(json.dumps(payload))[1] == ""
+    without = {k: v for k, v in payload.items() if k != "earlier_picture"}     # a query the model rewrote
+    assert agent_bridge._unwrap_turn_query(json.dumps(without))[1] == ""
+
+
+async def test_a_product_card_ends_the_pictures_topic(cdn, desk, monkeypatch):
+    payloads = await after_a_picture(desk, cdn, card(), text("这个有大码吗", "t2"))
+    for payload in payloads[1:]:
+        assert_no_earlier_picture(payload, monkeypatch)
+
+
+async def test_a_new_picture_replaces_the_old_one_even_when_it_cannot_be_loaded(cdn, desk, monkeypatch):
+    payloads = await after_a_picture(desk, cdn, photo(cdn + "/nothing", "p2"), text("这个呢", "t2"))
+    assert "无法加载" in payloads[1]["latest_message"]
+    assert payloads[1]["earlier_picture"] == {}
+    assert payloads[-1]["earlier_picture"] == {}
+
+
+async def test_the_picture_is_forgotten_after_a_few_minutes(cdn, desk, monkeypatch):
+    now = turn_pictures.time.time
+    later = types.SimpleNamespace(time=lambda: now() + turn_pictures.FOLLOW_UP_S + 1)
+    payloads = await after_a_picture(desk, cdn, text("什么时候发货", "t1"),
+                                     before=lambda: monkeypatch.setattr(turn_pictures, "time", later))
+    assert_no_earlier_picture(payloads[-1], monkeypatch)
+
+
+async def test_another_buyer_never_gets_the_picture(cdn, desk, monkeypatch):
+    payloads = await after_a_picture(desk, cdn, text("给我父亲", "t1", buyer=OTHER))
+    assert payloads[-1]["customer_id"] == OTHER["uid"]
+    assert_no_earlier_picture(payloads[-1], monkeypatch)
+
+
+async def test_a_site_that_does_not_follow_up_on_pictures_is_unchanged(cdn, desk, monkeypatch):
+    monkeypatch.setattr(rb.PddRunnerBridge, "follows_up_on_pictures", False)
+    payloads = await after_a_picture(desk, cdn, text("给我父亲", "t1"))
+    assert all("earlier_picture" not in p for p in payloads)

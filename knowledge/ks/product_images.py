@@ -175,10 +175,10 @@ def _jpeg_for_model(path) -> bytes:
     """A smaller JPEG for the model (long side <= 1024): cheaper, and under the route's limit.
     *path* is a file path or the image bytes."""
     try:
-        from PIL import Image
+        from PIL import Image, ImageOps
         src = io.BytesIO(path) if isinstance(path, (bytes, bytearray)) else path
         with Image.open(src) as im:
-            im = im.convert("RGB")
+            im = ImageOps.exif_transpose(im).convert("RGB")   # the new JPEG has no EXIF to say "rotated"
             im.thumbnail((1024, 1024))
             buf = io.BytesIO()
             im.save(buf, "JPEG", quality=85)
