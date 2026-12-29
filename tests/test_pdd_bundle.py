@@ -94,12 +94,11 @@ class ObserverItemTests(unittest.TestCase):
         [item] = self.sent
         self.assertEqual(item["product_context"]["name"], "睡衣")
 
-    def test_an_image_travels_as_an_attachment(self):
-        self.state.on_frame(chat({"from": BUYER, "to": SHOP, "type": 1, "content": "https://img/x.jpeg",
-                                  "msg_id": "i", "info": {"image_url": "https://img/x.jpeg"}}))
+    def test_an_image_without_an_address_is_said_to_be_unreadable(self):
+        # A picture that does load: tests/unit/test_pdd_picture_turns.py
+        self.state.on_frame(chat({"from": BUYER, "to": SHOP, "type": 1, "content": "", "msg_id": "i"}))
         [item] = self.sent
-        self.assertEqual(item["last_message"], "[图片]")
-        self.assertEqual(item["last_message_attachments"][0]["url"], "https://img/x.jpeg")
+        self.assertEqual(item["last_message"], ws_observer.PICTURE_UNREADABLE)
 
     def test_a_dispatch_error_does_not_stop_the_observer(self):
         st = ws_observer._State(mock.Mock(side_effect=RuntimeError("boom")), "pdd")

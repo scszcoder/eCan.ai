@@ -297,6 +297,32 @@ def runner_bridge(site: "str | None" = None) -> Any:
     return None
 
 
+def resolve_image_ref(image_ref: str) -> str:
+    """The picture behind an attachment's ``image_ref`` as a data URI, or ``""``.
+
+    Asks every loaded site's ``image_store``, not just ``runner_bridge()``'s: the
+    answering step runs outside any site's node, where that is the first
+    configured site -- which may have no store (千牛) though the picture came from
+    another. A ref is a unique id, so only the store that issued it can answer.
+    """
+    asked: list = []
+    for bridge in list(_BRIDGES.values()):
+        try:
+            store = getattr(bridge, "image_store", None)
+            if store is None or any(store is s for s in asked):
+                continue
+            asked.append(store)
+            found = store.get_data_uri(str(image_ref))
+        except Exception as exc:
+            logger.warning(f"[live_chat] image store lookup failed: {exc}")
+            continue
+        if isinstance(found, str) and found.startswith("data:image/"):
+            return found
+    logger.warning(f"[live_chat] picture ...{str(image_ref)[-12:]} not found in any image store "
+                   f"(loaded: {sorted(_BRIDGES)}); the model will not see it")
+    return ""
+
+
 def clear_runner_bridge(site: "str | None" = None) -> None:
     """Test helper — drop one site's bridge, or every bridge."""
     if site:

@@ -35,6 +35,18 @@ def direct_route(host: str) -> str:
     return h
 
 
+def proxy_media_endpoint(endpoint: str) -> str:
+    """The llm-proxy *endpoint* (no ``/v1``) a media call built by
+    ``create_lambda_proxy_langchain`` uses, which appends ``/v1`` itself. The same
+    choice as ``media_route``, made on the proxy the user's token belongs to: a
+    node's apiHost may name another host. An endpoint with no direct route
+    (intl's Lambda URL) is unchanged."""
+    if os.environ.get("ECAN_MEDIA_ROUTE", "1") == "0":
+        return endpoint
+    route = os.environ.get("ECAN_MEDIA_LLM_URL", "").strip() or direct_route(endpoint)
+    return route.rstrip("/").removesuffix("/v1")
+
+
 def _gateway_models():
     """``{model_id: capabilities}`` the eCanAI proxy serves (``GET /models``,
     cached), or None when it can't be asked."""

@@ -44,6 +44,18 @@ def test_the_same_words_much_later_are_a_new_turn(monkeypatch):
     assert turns.skip_reason(["u1"], "m2", "在吗") == ""
 
 
+@pytest.mark.parametrize("marker", ["[图片]", "[客户发来1张图片，但图片暂时无法加载，请让客户描述图片内容]"])
+def test_a_second_picture_soon_after_an_answered_one_is_answered(marker):
+    turns.note_delivered(["u1"], "m1", marker)
+    assert turns.skip_reason(["u1"], "m2", marker) == ""
+    assert turns.skip_reason(["u1"], "m1", marker) == "turn_already_answered"
+    # One picture seen by two detectors is still one turn, and so is repeated text.
+    assert turns.skip_reason(["u1"], "cold:u1:" + marker, marker) == "turn_already_answered"
+    assert turns.skip_reason(["u1"], "", marker) == "turn_already_answered"
+    turns.note_delivered(["u1"], "m3", "[图片]这个有吗")
+    assert turns.skip_reason(["u1"], "m4", "[图片]这个有吗") == "turn_already_answered"
+
+
 def test_coalescing_only_folds_an_unanswered_turn():
     turns.note_delivered(["u1"], "m1", "人工服务")
     assert turns.was_answered("u1", "m1")
