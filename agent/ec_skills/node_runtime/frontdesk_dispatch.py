@@ -1980,6 +1980,13 @@ async def _dispatch_one_item(
                     or ""
                 )
             prior_norm = ctx.normalize_reply_text(prior_text) if prior_text else ""
+            # Every photo reads "[图片]": a second one is told apart by its message id.
+            _cur_id = str(item.get("latest_message_msg_id") or "")
+            _new_picture = bool(
+                enrich_fn is None and item.get("last_message_attachments") and _cur_id
+                and isinstance(assigned, dict)
+                and str(assigned.get("latest_message_msg_id") or "") not in ("", _cur_id)
+            )
             # mt052K (2026-05-29): same idea as mt052I (pre-scrape branch)
             # applied to the inflight branch.  When the sidebar text is one
             # of our placeholder echoes, the customer's underlying question
@@ -2128,6 +2135,8 @@ async def _dispatch_one_item(
                             return opened_row, "", ""
                 except Exception:
                     pass
+            if _new_picture:
+                current_norm = f"{current_norm}|{_cur_id}"
             if assigned and current_norm and prior_norm and current_norm != prior_norm:
                 logger.info(
                     f"[BrowserAutomation] {log_tag} inflight supersede "
@@ -2298,6 +2307,11 @@ async def _dispatch_one_item(
                     _cur = str(item.get("last_message") or item.get("latest_message") or "").strip()
                     if prior_text.strip() not in _cur:
                         item["last_message"] = f"{prior_text.strip()}\n{_cur}".strip()
+                    # Its pictures too: a photo then "这个有吗" is one question.
+                    _prior_atts = assigned.get("latest_message_attachments") or []
+                    if _prior_atts:
+                        item["last_message_attachments"] = [
+                            *_prior_atts, *(item.get("last_message_attachments") or [])]
                     _turns.mark_superseded(customer_key, _prior_id, prior_text)
                     logger.info(
                         f"[BrowserAutomation] {log_tag} inflight coalesce cust={customer_key!r}: "
@@ -2580,6 +2594,7 @@ async def _dispatch_one_item(
             "latest_message_msg_id": str(
                 assignment_payload.get("latest_message_msg_id") or ""
             ),
+            "latest_message_attachments": assignment_payload.get("latest_message_attachments") or [],
         }
         if scraped_msg_id:
             ctx.customer_last_dispatched_msg_id[customer_key] = scraped_msg_id

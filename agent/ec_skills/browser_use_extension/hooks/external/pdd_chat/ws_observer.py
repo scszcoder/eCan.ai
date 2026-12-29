@@ -20,8 +20,8 @@ import base64
 import json
 import os
 import time
-from collections import OrderedDict
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from collections import OrderedDict, deque
+from typing import Any, Callable, Deque, Dict, List, Optional, Set, Tuple
 
 from utils.logger_helper import logger_helper as logger
 
@@ -39,6 +39,10 @@ LIST_CHECK_S = max(2.0, float(os.environ.get("ECAN_PDD_BACKSTOP_S", "") or 10.0)
 RECLAIM_COOLDOWN_S = 120.0  # at most one reload to win the session back per this long
 RECLAIM_WAIT_S = 20.0      # how long a reload may take before the list is read again
 RECENT_DISPATCH_S = 60.0   # the list check leaves a conversation alone this long after a dispatch
+PICTURE_TIMEOUT_S = 5.0    # a chat picture took 1.6 s to download; image_fetch's 0.3 s default is too short
+PICTURE_PREVIEW = "[图片]"
+# What the agent reads when the picture could not be loaded, so it does not guess.
+PICTURE_UNREADABLE = "[客户发来1张图片，但图片暂时无法加载，请让客户描述图片内容]"
 
 # Our own replies as the server pushes them back (role mall_cs): uid -> [(text, at)].
 # The surest delivery proof there is -- the probe's 20-reply run had exactly one
@@ -89,7 +93,7 @@ def _render_text(ev: Dict[str, Any]) -> str:
     """What the agent reads as the customer's message."""
     kind = ev.get("kind")
     if kind == ws_protocol.KIND_IMAGE:
-        return "[图片]"
+        return PICTURE_PREVIEW
     if kind == ws_protocol.KIND_GOODS_CARD:
         g = ev.get("goods") or {}
         price = f" ¥{g['price']}" if g.get("price") not in (None, "") else ""
@@ -97,6 +101,17 @@ def _render_text(ev: Dict[str, Any]) -> str:
     if kind == ws_protocol.KIND_REMIND:
         return "[消费者催促回复] " + (ev.get("text") or "")
     return ev.get("text") or ""
+
+
+async def _load_picture(url: str) -> List[Dict[str, Any]]:
+    """The buyer's picture as the attachment the front desk hands on: an
+    ``image_ref`` the model step resolves, or a ``fetch_error``. Never raises."""
+    entry = {"kind": "image", "url": url, "alt": "customer image"}
+    try:
+        from ..feige_chat.image_fetch import fetch_attachments
+        return await fetch_attachments([entry], timeout_s=PICTURE_TIMEOUT_S)
+    except Exception as exc:
+        return [{**entry, "fetch_error": f"{type(exc).__name__}: {exc}"}]
 
 
 class _State:
@@ -116,6 +131,9 @@ class _State:
         self.kicked_since = 0.0
         self.last_reclaim_at = 0.0
         self.last_list: Dict[str, int] = {}               # the last list check: rows / waiting / dispatched
+        # uid -> its messages held behind a picture download, oldest first: (event, item, download)
+        self.held: Dict[str, Deque[Tuple[dict, dict, Optional[asyncio.Task]]]] = {}
+        self._release_tasks: Set[asyncio.Task] = set()    # strong refs, or the loop may drop them
 
     def first_time(self, key: str) -> bool:
         if not key or key in self.seen:
@@ -137,11 +155,10 @@ class _State:
             "identity_key": f"{uid}|{ev.get('msg_id') or text}",
             "unread_badge": "1",
             "source": "ws_frontier",
+            "single_message": True,   # not a snapshot: the runner queue must keep every one
             "chat_url": CHAT_URL,
             "message_kind": ev.get("kind") or "",
         }
-        if ev.get("kind") == ws_protocol.KIND_IMAGE and ev.get("image_url"):
-            item["last_message_attachments"] = [{"kind": "image", "url": ev["image_url"], "alt": "customer image"}]
         goods = ev.get("goods") or self.product.get(uid)
         if goods:
             item["product_context"] = goods
@@ -171,10 +188,57 @@ class _State:
             logger.info(f"{seen} -> skip: already dispatched")
             return
         item = self.item_for(ev)
+        url = ev.get("image_url") if ev.get("kind") == ws_protocol.KIND_IMAGE else ""
+        if not url and uid not in self.held:
+            self._dispatch(ev, item)
+            return
+        # The model needs the picture itself, not its address. Download it off the
+        # frame handler; this buyer's later messages wait behind it, others do not.
+        loop = asyncio.get_running_loop()
+        entry = (ev, item, loop.create_task(_load_picture(url)) if url else None)
+        if uid in self.held:
+            self.held[uid].append(entry)
+            return
+        self.held[uid] = deque([entry])
+        task = loop.create_task(self._release_in_order(uid))
+        self._release_tasks.add(task)
+        task.add_done_callback(self._release_tasks.discard)
+
+    async def _release_in_order(self, uid: str) -> None:
+        queue = self.held[uid]
+        while queue:
+            download = queue[0][2]
+            if download is not None:
+                await asyncio.wait([download])
+            if queue:                                # else release_now() sent it meanwhile
+                self._dispatch(*queue.popleft())
+        if self.held.get(uid) is queue:
+            del self.held[uid]
+
+    def release_now(self) -> None:
+        """Dispatch everything still held, without waiting for downloads: these
+        messages are marked seen, so nothing else would answer them."""
+        for uid in list(self.held):
+            queue = self.held.pop(uid)
+            while queue:
+                self._dispatch(*queue.popleft())
+
+    def _dispatch(self, ev: Dict[str, Any], item: Dict[str, Any],
+                  download: Optional[asyncio.Task] = None) -> None:
+        uid = item["customer_id"]
+        if ev.get("kind") == ws_protocol.KIND_IMAGE:
+            done = download is not None and download.done() and not download.cancelled()
+            pictures = download.result() if done else []
+            if pictures:
+                item["last_message_attachments"] = pictures
+            if not any(p.get("image_ref") for p in pictures):
+                item["last_message"] = item["latest_message"] = PICTURE_UNREADABLE
+                reason = pictures[0].get("fetch_error") if pictures else "no picture address or not downloaded in time"
+                logger.warning(f"[PDD-WS] picture not readable uid={uid} msg={ev.get('msg_id')}: {reason}")
         try:
             self.dispatch_fn(item)
             self.stats["dispatched"] += 1
-            self.last_text[uid] = item["last_message"]
+            self.last_text[uid] = _render_text(ev)   # as the sidebar shows it, for the list check
             self.last_dispatch_at[uid] = time.time()
             logger.info(f"[PDD-WS] dispatched {ev.get('kind')} uid={uid} msg={ev.get('msg_id')} "
                         f"text={item['last_message'][:40]!r}")
@@ -226,6 +290,20 @@ class _State:
             logger.info(f"[PDD-WS] stats {self.stats}")
 
 
+async def _open_thread_picture(client, sid: str, uid: str) -> Dict[str, Any]:
+    """*uid*'s newest message if it is a picture and the page has that conversation
+    open, else {}. Never opens a conversation: a reply may be being typed in another."""
+    try:
+        thread = json.loads(await _eval(client, sid, dom.THREAD_JS) or "{}")
+        if thread.get("uid") != uid:
+            return {}
+        newest = [m for m in thread.get("messages") or [] if m.get("who") == "customer"][-1]
+        return newest if newest.get("image") else {}
+    except Exception as exc:
+        logger.debug(f"[PDD-WS] open thread not read for uid={uid}: {exc}")
+        return {}
+
+
 async def _cold_start(client, sid: str, state: _State, reason: str = "cold start") -> bool:
     """Conversations already waiting when we attached: dispatch each once.
 
@@ -245,16 +323,24 @@ async def _cold_start(client, sid: str, state: _State, reason: str = "cold start
     recent = time.time() - RECENT_DISPATCH_S
     pending = [row for row in rows if row.get("waiting") or row.get("group") == "unTimeout"]
     waiting = [row for row in pending
-               if state.last_text.get(row["uid"]) != (row.get("last_message") or "")
+               if row["uid"] not in state.held
+               and state.last_text.get(row["uid"]) != (row.get("last_message") or "")
                and state.last_dispatch_at.get(row["uid"], 0) < recent]
     state.last_list = {"rows": len(rows), "waiting": len(pending), "dispatched": len(waiting)}
     for row in waiting:
-        state.on_event({
+        ev = {
             "conversation_id": row["uid"], "customer_name": row.get("name") or "",
             "from_customer": True, "kind": ws_protocol.KIND_TEXT,
             "text": row.get("last_message") or "", "msg_id": f"cold:{row.get('last_message') or ''}",
             "needs_reply": True,
-        })
+        }
+        if ev["text"].strip() == PICTURE_PREVIEW:
+            picture = await _open_thread_picture(client, sid, row["uid"])
+            if row["uid"] in state.held or state.last_dispatch_at.get(row["uid"], 0) >= recent:
+                continue                             # the socket delivered it while we read the page
+            ev.update(kind=ws_protocol.KIND_IMAGE, image_url=picture.get("image") or "",
+                      msg_id=picture.get("msg_id") or ev["msg_id"])
+        state.on_event(ev)
     if waiting:
         logger.info(f"[PDD-WS] {reason}: {len(waiting)} conversation(s) waiting")
     return True
@@ -461,6 +547,8 @@ async def stop_ws_shadow_observer(client: Any) -> None:
         ws_session.set_dispatch_live(False, getattr(state, "shop", None))
     if state is not None and state.watch_task:
         state.watch_task.cancel()
+    if state is not None:
+        state.release_now()
     try:
         await client.stop()
     except Exception:

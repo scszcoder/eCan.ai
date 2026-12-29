@@ -202,6 +202,8 @@ def _focus_on_picture_match(svc, query: str, store_ref: str, result: Dict[str, A
 _PROFILE_RE = re.compile(r'\[顾客画像\]([^"\\]+)')
 _LATEST_RE = re.compile(r'"latest_message"\s*:\s*"((?:[^"\\]|\\.)*)"')
 _CUSTOMER_RE = re.compile(r'"customer_id"\s*:\s*"([^"]+)"')
+# What a turn says when the buyer sent only media (or a picture that did not load).
+_MEDIA_MARK_RE = re.compile(r"\[(?:图片|视频|image)\]|\[客户发来\d+张图片[^\]]*\]")
 _DATA_URI_RE = re.compile(r"data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]{100,}")
 
 
@@ -225,9 +227,8 @@ def _unwrap_turn_query(query: str) -> tuple:
                 turn["latest_message"] = json.loads(f'"{m.group(1)}"')
             except Exception:
                 turn["latest_message"] = m.group(1)
-    text = str(turn.get("latest_message") or "").strip()
-    if text in ("[图片]", "[视频]", "[image]"):
-        text = ""
+    said = str(turn.get("latest_message") or "").strip()
+    text = _MEDIA_MARK_RE.sub("", said).strip()
     uri, keys = "", []
     try:
         from agent.ec_skills.llm_utils.llm_utils import _resolve_attachment_data_uri
@@ -243,7 +244,7 @@ def _unwrap_turn_query(query: str) -> tuple:
         m = _DATA_URI_RE.search(query)
         uri = m.group(0) if m else ""
     where = "query"
-    if not uri:
+    if not uri and "无法加载" not in said:    # else an earlier photo would pass for this one
         # The query was written from the turn text with the picture stripped:
         # the answering node remembered the buyer's picture (turn_pictures.py).
         cid = turn.get("customer_id") if isinstance(turn, dict) else ""
@@ -260,8 +261,30 @@ def _unwrap_turn_query(query: str) -> tuple:
                 f"picture={('from ' + where) if uri else 'no'} "
                 f"attachments={keys}")
     if not text and not uri:
-        return query, ""
+        return (said or query), ""
     return (text or "顾客发来一张图片"), uri
+
+
+def _nothing_to_search() -> Dict[str, Any]:
+    """The answer for a query that is only "[图片]" with no picture behind it. A
+    search on it returns some unrelated product, which the model then describes
+    to the buyer as their photo."""
+    logger.info("[KS] the query is only a picture/video marker and no picture is readable -- not searching")
+    return {
+        "status": "success",
+        "data": {
+            "response": "【没有可检索的内容】顾客这条消息只有图片或视频，没有文字，无法据此查找商品。"
+                        "如果你看不到图片内容，请告诉顾客图片没有加载出来，请顾客用文字描述或发商品链接；"
+                        "不要猜测或编造图片内容。",
+            "references": [],
+            "confidence": {"overall_score": 0.6, "confidence_level": "medium",
+                           "explanation": "media-only message, nothing to search",
+                           "decision": {"should_answer": True},
+                           "retrieval": {"score_source": "product_knowledge", "tier": "none"}},
+            "source": "product_knowledge",
+            "product_knowledge": {"tier": "none", "reason": "media-only message"},
+        },
+    }
 
 
 def _describe_uri(uri: str, where: str) -> str:
@@ -444,12 +467,16 @@ def _default_policy_answer(query: str, store_ref: str, saved: list, why: str) ->
 def try_product_answer(main_window, input_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Answer a rag_query from product knowledge, or return None to fall
     through to LightRAG. The returned dict is the rag_query meta payload."""
+    query = str(input_data.get("query") or "").strip()
+    profile = _PROFILE_RE.search(query)
+    asked, turn_picture = _unwrap_turn_query(query)
+    if (query and not _MEDIA_MARK_RE.sub("", asked).strip() and not turn_picture
+            and not (input_data.get("_ks_scope") or {}).get("image_desc")):
+        return _nothing_to_search()                  # LightRAG must not search it either
     if not enabled():
         logger.info("[KS] product knowledge off -- using LightRAG")
         return None
-    query = str(input_data.get("query") or "").strip()
-    profile = _PROFILE_RE.search(query)
-    query, turn_picture = _unwrap_turn_query(query)
+    query = asked
     if not query:
         return None
     profile_text = profile.group(1) if profile else str((input_data.get("_ks_scope") or {}).get("profile") or "")

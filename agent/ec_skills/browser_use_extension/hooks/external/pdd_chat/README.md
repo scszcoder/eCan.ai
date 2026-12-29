@@ -36,6 +36,17 @@ keys a conversation by the buyer **uid** (`customer_name` = uid). The masked
 name rides along as `customer_display_name`. Rows carry the uid in
 `data-random="<uid>-0-<group>"`; the socket carries it as `from.uid`.
 
+## Pictures
+
+The model needs the picture itself, not its address: `ws_observer` downloads it
+(up to 5 s) before dispatching and puts it in the shared image store
+(`feige_chat/image_store`); the item carries the `image_ref`. That buyer's later
+messages wait behind the download, other buyers' do not. They are then released
+together; each item is marked `single_message` so the runner queue keeps them all
+instead of only the newest. A picture that does not
+load is dispatched as text saying so. The list check only sees a `[图片]` preview:
+it reads the picture if that conversation is the open one, else says it could not.
+
 ## Sending
 
 The HTTP send needs `anti_content`, which only the page's own script can mint,

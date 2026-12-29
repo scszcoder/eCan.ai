@@ -102,11 +102,7 @@ def _resolve_attachment_data_uri(entry: dict) -> str:
     if image_ref:
         try:
             from agent.ec_skills import live_chat_dispatch as _lcd
-            # Bridge None -> AttributeError -> same fallback as the old
-            # failed lazy import (no image this turn).
-            resolved = _lcd.runner_bridge().image_store.get_data_uri(str(image_ref))
-            if isinstance(resolved, str) and resolved.startswith("data:image/"):
-                return resolved
+            return _lcd.resolve_image_ref(str(image_ref))
         except Exception:
             pass
     return ""

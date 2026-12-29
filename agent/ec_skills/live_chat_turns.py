@@ -12,6 +12,7 @@ only (buyer, message id, message text) is known here.
 """
 from __future__ import annotations
 
+import re
 import threading
 import time
 
@@ -27,6 +28,19 @@ _answered: dict[str, list[tuple[str, str, float]]] = {}   # buyer -> [(msg id, t
 
 def _norm(text: str) -> str:
     return "".join(str(text or "").split())
+
+
+# A message that is only a picture/video marker, e.g. "[图片]": the words say nothing
+# about which picture it is.
+_MEDIA_ONLY_RE = re.compile(r"(?:\[[^\[\]]*(?:图片|视频|image)[^\[\]]*\])+")
+
+
+def _different_pictures(norm: str, id_a: str, id_b: str) -> bool:
+    """Same marker, but the platform gave the two messages different ids. An id a
+    detector made up (``mem:`` / ``cold:``) may be the same message seen twice."""
+    return bool(id_a and id_b and id_a != id_b
+                and not id_a.startswith(("mem:", "cold:")) and not id_b.startswith(("mem:", "cold:"))
+                and _MEDIA_ONLY_RE.fullmatch(norm))
 
 
 def _buyers(buyers) -> list[str]:
@@ -57,7 +71,8 @@ def skip_reason(buyers, msg_id: str, text: str = "") -> str:
             for a_id, a_text, t in _answered.get(b, []):
                 if msg_id and a_id == msg_id:
                     return "turn_already_answered"
-                if norm and a_text == norm and now - t <= SAME_TEXT_WINDOW_S:
+                if (norm and a_text == norm and now - t <= SAME_TEXT_WINDOW_S
+                        and not _different_pictures(norm, a_id, str(msg_id or ""))):
                     return "turn_already_answered"
     return ""
 
