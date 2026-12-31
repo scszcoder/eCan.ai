@@ -13,6 +13,7 @@ import { eventBus } from '@/utils/eventBus';
 import { logger } from '@/utils/logger';
 import { useAdStore } from '@/stores/adStore';
 import i18n from '@/i18n';
+import { handleSkillBuilt } from '@/modules/skill-editor/services/built-skill';
 import { handleManagerBuildDone } from '@/modules/skill-editor/services/manager-skill-save';
 
 export type EventSource = 'appsync' | 'local-ws' | 'ipc';
@@ -220,6 +221,8 @@ export class UnifiedEventHandler {
     eventBus.emit('skill_editor:chat:stream_end', data);
     // A skill the cloud Manager had built: save it locally (no-op for anything else).
     handleManagerBuildDone(data);
+    // A skill the user's own chat built or opened: show it in the Skill Editor.
+    handleSkillBuilt(data);
   }
 
   private handleSkillEditorChatError(event: StandardizedEvent): void {

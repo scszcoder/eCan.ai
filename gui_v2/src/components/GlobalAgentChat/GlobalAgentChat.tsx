@@ -1,4 +1,5 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from 'antd';
 import styled from 'styled-components';
@@ -9,6 +10,9 @@ import {
 } from '@/modules/skill-editor/components/chat-panel';
 import { useGlobalAgentChatStore } from '@/stores/globalAgentChatStore';
 import { useUserStore } from '@/stores/userStore';
+import { BUILT_SKILL_EVENT } from '@/modules/skill-editor/services/built-skill';
+import { isSkillEditorOpen } from '@/modules/skill-editor/services/skill-editor-chat-service';
+import { eventBus } from '@/utils/eventBus';
 
 const FloatingButtonWrapper = styled.div<{ $right: number; $collapsed: boolean }>`
   position: fixed;
@@ -69,6 +73,14 @@ export const GlobalAgentChat: React.FC = () => {
   const mounted = useGlobalAgentChatStore((s) => s.mounted);
   const toggle = useGlobalAgentChatStore((s) => s.toggle);
   const resizeBy = useGlobalAgentChatStore((s) => s.resizeBy);
+
+  // The assistant finished a skill: go to the page that shows it
+  const navigate = useNavigate();
+  useEffect(() => {
+    const show = () => { if (!isSkillEditorOpen()) navigate('/skill_editor'); };
+    eventBus.on(BUILT_SKILL_EVENT, show);
+    return () => eventBus.off(BUILT_SKILL_EVENT, show);
+  }, [navigate]);
 
   const handleToggle = useCallback(() => {
     toggle();

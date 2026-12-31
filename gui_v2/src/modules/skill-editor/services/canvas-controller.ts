@@ -493,7 +493,7 @@ class CanvasControllerService {
       description?: string;
       [key: string]: unknown;
     };
-  }): Promise<CanvasCommandResult> {
+  }, config?: Record<string, any>): Promise<CanvasCommandResult> {
     console.log('[CanvasController] Loading flowgram:', {
       nodeCount: flowgramData.nodes?.length || 0,
       edgeCount: flowgramData.edges?.length || 0,
@@ -547,6 +547,7 @@ class CanvasControllerService {
           const infoPayload = {
             skillName,
             description,
+            ...(config ? { config } : {}),
             workFlow: {
               nodes: convertedNodes,
               edges: convertedEdges,

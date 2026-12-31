@@ -13,6 +13,7 @@ import { apiRouter } from '../../../services/api/api-router';
 import { GRAPHQL_QUERIES, GRAPHQL_MUTATIONS } from '../../../services/api/api-config';
 import { localWebSocketClient } from '../../../services/web/localWebSocketClient';
 import { useUserStore } from '../../../stores/userStore';
+import { noteSessionUsedHere } from './built-skill';
 import { userStorageManager } from '../../../services/storage/UserStorageManager';
 import {
   ChatAttachment,
@@ -95,6 +96,12 @@ export interface CanvasContext {
   skillName?: string;
   skillId?: string;
   lastFlowgramJson?: any;
+}
+
+
+/** Whether the Skill Editor page is the one on screen (HashRouter in the desktop app, BrowserRouter on the web). */
+export function isSkillEditorOpen(): boolean {
+  return window.location.hash.startsWith('#/skill_editor') || window.location.pathname.startsWith('/skill_editor');
 }
 
 // ============================================================
@@ -312,6 +319,7 @@ class SkillEditorChatService {
     
     // Ensure we're subscribed to streaming events for this session
     this.subscribeToSession(sessionId);
+    noteSessionUsedHere(sessionId);
     
     try {
       // Serialize AWSJSON fields as JSON strings for GraphQL
@@ -325,7 +333,7 @@ class SkillEditorChatService {
         input.attachments = JSON.stringify(attachments);
       }
       if (canvasContext) {
-        input.canvasContext = JSON.stringify(canvasContext);
+        input.canvasContext = JSON.stringify({ ...canvasContext, editorOpen: isSkillEditorOpen() });
       }
       
       const response = await apiRouter.execute<ChatMessageResponse>(
@@ -413,6 +421,7 @@ class SkillEditorChatService {
       contentLength: content.length, 
       numResponses: Object.keys(clarificationResponses).length 
     });
+    noteSessionUsedHere(sessionId);
     try {
       // Serialize AWSJSON fields as JSON strings for GraphQL
       const input: Record<string, any> = { sessionId, content };
@@ -422,7 +431,7 @@ class SkillEditorChatService {
         input.userId = userId;
       }
       if (canvasContext) {
-        input.canvasContext = JSON.stringify(canvasContext);
+        input.canvasContext = JSON.stringify({ ...canvasContext, editorOpen: isSkillEditorOpen() });
       }
       if (clarificationResponses && Object.keys(clarificationResponses).length > 0) {
         input.clarificationResponses = JSON.stringify(clarificationResponses);

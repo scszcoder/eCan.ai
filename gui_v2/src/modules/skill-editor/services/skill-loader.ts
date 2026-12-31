@@ -68,7 +68,7 @@ async function loadDefaultDataMappingJson(isWeb: boolean): Promise<string> {
   return DEFAULT_DATA_MAPPING_JSON;
 }
 
-function applyDataMappingToSkillInfo(skillInfo: SkillInfo, dataMapping: any) {
+export function applyDataMappingToSkillInfo(skillInfo: SkillInfo, dataMapping: any) {
   if (!dataMapping || typeof dataMapping !== 'object') return;
 
   const developing = dataMapping.developing || DEFAULT_DATA_MAPPING.developing;

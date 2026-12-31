@@ -68,6 +68,7 @@ gui_v2/coverage/
 /build_system/version_info.txt
 /offline_sync_queue/
 /my_skills/
+/chat_attachments/
 /memory/chroma/
 skill-editor-cache/
 

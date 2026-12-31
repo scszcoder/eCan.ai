@@ -12,6 +12,7 @@ import { useSheetsStore } from '../stores/sheets-store';
 import { useNodeFlipStore } from '../stores/node-flip-store';
 import { SkillInfo } from '../typings/skill-info';
 import { loadSkillFile } from '../services/skill-loader';
+import { hasBuiltSkill } from '../services/built-skill';
 import '../../../services/ipc/file-api'; // Import file API extensions
 import { PageRefreshManager } from '../../../services/events/PageRefreshManager';
 
@@ -70,8 +71,8 @@ export function useAutoLoadRecentFile(options: AutoLoadOptions = {}) {
       return;
     }
 
-    // Skip auto-load if a file is already loaded
-    if (currentFilePath) {
+    // Skip auto-load if a file is already loaded, or the assistant's new skill is (it has no file yet)
+    if (currentFilePath || hasBuiltSkill()) {
       console.log('[AutoLoad] Skipped: file already loaded:', currentFilePath);
       hasAutoLoaded.current = true;
       setIsAutoLoading(false);
@@ -165,6 +166,7 @@ export function useAutoLoadRecentFile(options: AutoLoadOptions = {}) {
           lightweight: true,
         });
         const absoluteFilePath = result.filePath;
+        if (hasBuiltSkill()) return;     // it arrived while the file was being read
 
         if (result.success && result.skillInfo) {
           const data = result.skillInfo;
@@ -223,7 +225,7 @@ export function useAutoLoadRecentFile(options: AutoLoadOptions = {}) {
                 }
 
                 const latestPath = useSkillInfoStore.getState().currentFilePath;
-                if (latestPath && latestPath !== absoluteFilePath) {
+                if (hasBuiltSkill() || (latestPath && latestPath !== absoluteFilePath)) {
                   return;
                 }
 

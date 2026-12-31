@@ -9,6 +9,7 @@ Only folder listings, spreadsheet contents and the key layout of JSON files (key
 no values) are read, and the same layout of the ec_kb store records the request names. Other files are named with their size, never read: text files next to a
 template often hold logins.
 """
+import base64
 import os
 import re
 import time
@@ -104,11 +105,28 @@ def _entry(path: str) -> str:
     return f"{os.path.basename(path)} ({st.st_size} bytes, {when})"
 
 
-def describe_local_files(texts: Iterable[str]) -> str:
-    """A text block describing every existing local path named in the texts ("" if none)."""
+def save_attachments(attachments, folder: str) -> List[str]:
+    """Keep files attached to a chat message on this computer, so a skill can read them. Returns their paths."""
+    paths = []
+    for a in attachments or []:
+        content = str((a or {}).get("content") or "")
+        name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", str((a or {}).get("name") or "")).strip(" .")
+        if not name or not content.startswith("data:") or ";base64," not in content[:200]:
+            continue
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name)
+        with open(path, "wb") as f:
+            f.write(base64.b64decode(content.split(";base64,", 1)[1]))
+        paths.append(path)
+    return paths
+
+
+def describe_local_files(texts: Iterable[str], files: Iterable[str] = ()) -> str:
+    """A text block describing every existing local path named in the texts, and the given files ("" if none)."""
     lines: List[str] = []
     shown = set()
-    for p in find_local_paths("\n".join(t for t in texts if t)):
+    texts = list(texts)
+    for p in list(files) + find_local_paths("\n".join(t for t in texts if t)):
         if os.path.isdir(p):
             names = sorted(os.listdir(p), key=lambda n: os.path.getmtime(os.path.join(p, n)), reverse=True)
             lines.append(f"- Folder {p} ({len(names)} entries, newest first):")

@@ -692,13 +692,21 @@ def handle_send_message(request: IPCRequest, params: Optional[Dict[str, Any]]) -
         # message or its answers name, so it writes code against the real files.
         local_files = ""
         try:
-            from agent.skill_editor.local_files import describe_local_files
+            from agent.skill_editor.local_files import describe_local_files, save_attachments
             _answers = clarification_responses
             if isinstance(_answers, str):
                 import json as _json
                 _answers = _json.loads(_answers)
             _texts = [content] + [str(v) for vs in (_answers or {}).values() for v in (vs if isinstance(vs, list) else [vs])]
-            local_files = describe_local_files(_texts)
+            _files = []
+            try:
+                from config.app_info import app_info
+                _atts = json.loads(attachments) if isinstance(attachments, str) else attachments
+                _folder = os.path.join(app_info.appdata_path, "chat_attachments", re.sub(r"[^\w-]", "_", str(session_id)))
+                _files = save_attachments(_atts, _folder)
+            except Exception as e:
+                logger.warning(f"[SkillEditorChat] Attachments not kept on this computer: {e}")
+            local_files = describe_local_files(_texts, _files)
         except Exception as e:
             logger.warning(f"[SkillEditorChat] Local files not described: {e}")
 

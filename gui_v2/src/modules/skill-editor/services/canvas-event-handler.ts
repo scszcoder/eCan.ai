@@ -7,8 +7,10 @@
 
 import { ipcClient } from '../../../services/ipc';
 import { eventBus } from '../../../utils/eventBus';
+import { detectPlatform } from '../../../config/platform';
 import { consumeCanvasLoadSuppression } from './manager-skill-save';
-import { canvasController } from './canvas-controller';
+import { BUILT_SKILL_EVENT, takeBuiltSkill } from './built-skill';
+import { canvasController, flowgramToDocument } from './canvas-controller';
 import {
   SkillEditorEvent,
   SkillEditorEventType,
@@ -38,6 +40,8 @@ class CanvasEventHandler {
   // Track recently loaded flowgrams to avoid duplicate S3 loads
   private lastFlowgramLoadedAt: number = 0;
   private lastFlowgramSkillName: string = '';
+  private onBusEvent = (data: any) => this.handleBusEvent(data);
+  private onBuiltSkill = () => { void this.showBuiltSkill(); };
   
   private constructor() {}
   
@@ -58,6 +62,8 @@ class CanvasEventHandler {
     // The backend will send events through this channel
     this.setupIPCListener();
     this.isListening = true;
+    // A skill finished while the editor was closed
+    void this.showBuiltSkill();
     
     console.log('[CanvasEventHandler] Started listening for backend events');
   }
@@ -67,6 +73,8 @@ class CanvasEventHandler {
    */
   stopListening(): void {
     this.isListening = false;
+    eventBus.off('skill_editor:event', this.onBusEvent);
+    eventBus.off(BUILT_SKILL_EVENT, this.onBuiltSkill);
     console.log('[CanvasEventHandler] Stopped listening for backend events');
   }
   
@@ -97,40 +105,67 @@ class CanvasEventHandler {
     }
     
     // Subscribe to eventBus for skill_editor:event (emitted by handlers.ts)
-    eventBus.on('skill_editor:event', (data: any) => {
-      console.log('[CanvasEventHandler] 🎯 Received skill_editor:event from eventBus:', data);
-      console.log('[CanvasEventHandler] 🎯 Data keys:', Object.keys(data || {}));
-      console.log('[CanvasEventHandler] 🎯 Has flowgram:', !!data?.flowgram, 'Has type:', !!data?.type, 'Type value:', data?.type);
-      
-      // Extract type from data - it could be at top level or we need to infer from commandType
-      let eventType = data.type as SkillEditorEventType;
-      
-      // If no type, try to map commandType to event type
-      if (!eventType && data.commandType) {
-        const commandTypeMap: Record<string, string> = {
-          'load_flowgram': 'canvas.load_flowgram_data',
-          'clarification': 'chat.clarification',
-          'plan': 'chat.plan',
-        };
-        eventType = (commandTypeMap[data.commandType] || data.commandType) as SkillEditorEventType;
-      }
-      
-      // Skip if we still don't have a valid type
-      if (!eventType) {
-        console.log('[CanvasEventHandler] Skipping event with no type:', data);
-        return;
-      }
-      
-      // Convert eventBus data to SkillEditorEvent format
-      const event: SkillEditorEvent = {
-        eventId: `evt-${Date.now()}`,
-        type: eventType,
-        timestamp: Date.now(),
-        sessionId: data.sessionId || '',
-        payload: data,
-      } as SkillEditorEvent;
-      
-      this.handleBackendEvent(event);
+    eventBus.on('skill_editor:event', this.onBusEvent);
+    eventBus.on(BUILT_SKILL_EVENT, this.onBuiltSkill);
+  }
+
+  private handleBusEvent(data: any): void {
+    console.log('[CanvasEventHandler] 🎯 Received skill_editor:event from eventBus:', data);
+    console.log('[CanvasEventHandler] 🎯 Data keys:', Object.keys(data || {}));
+    console.log('[CanvasEventHandler] 🎯 Has flowgram:', !!data?.flowgram, 'Has type:', !!data?.type, 'Type value:', data?.type);
+    
+    // Extract type from data - it could be at top level or we need to infer from commandType
+    let eventType = data.type as SkillEditorEventType;
+    
+    // If no type, try to map commandType to event type
+    if (!eventType && data.commandType) {
+      const commandTypeMap: Record<string, string> = {
+        'load_flowgram': 'canvas.load_flowgram_data',
+        'clarification': 'chat.clarification',
+        'plan': 'chat.plan',
+      };
+      eventType = (commandTypeMap[data.commandType] || data.commandType) as SkillEditorEventType;
+    }
+    
+    // Skip if we still don't have a valid type
+    if (!eventType) {
+      console.log('[CanvasEventHandler] Skipping event with no type:', data);
+      return;
+    }
+    
+    // Convert eventBus data to SkillEditorEvent format
+    const event: SkillEditorEvent = {
+      eventId: `evt-${Date.now()}`,
+      type: eventType,
+      timestamp: Date.now(),
+      sessionId: data.sessionId || '',
+      payload: data,
+    } as SkillEditorEvent;
+    
+    this.handleBackendEvent(event);
+  }
+
+  /** Put the skill the assistant finished on the canvas, with its name and its steps' data mapping. */
+  async showBuiltSkill(): Promise<void> {
+    if (!canvasController.isReady()) return;       // stays pending until the editor is up
+    const built = takeBuiltSkill();
+    if (!built) return;
+    const { applyDataMappingToSkillInfo } = await import('./skill-loader');
+    const info: any = { workFlow: flowgramToDocument(built.flowgram) };
+    if (built.dataMapping) applyDataMappingToSkillInfo(info, built.dataMapping);
+    const result = await canvasController.loadFlowgram({
+      ...info.workFlow,
+      metadata: { skillName: built.skillName, description: built.description },
+    }, info.config);
+    // On the web the saved file follows (canvas.load_flowgram) and must still load: it gives Save its path.
+    if (result.success && detectPlatform() !== 'web') {
+      this.lastFlowgramLoadedAt = Date.now();
+      this.lastFlowgramSkillName = built.skillName || '';
+    }
+    eventBus.emit('skill_editor:flowgram_loaded', {
+      success: result.success,
+      skillName: built.skillName,
+      nodeCount: built.flowgram.nodes.length,
     });
   }
   
@@ -246,8 +281,10 @@ class CanvasEventHandler {
             console.log('[CanvasEventHandler] Flowgram loaded via canvasController:', result);
             
             // Track this load to deduplicate the subsequent canvas.load_flowgram event
-            this.lastFlowgramLoadedAt = Date.now();
-            this.lastFlowgramSkillName = flowgramData.metadata?.skillName || '';
+            if (result.success) {
+              this.lastFlowgramLoadedAt = Date.now();
+              this.lastFlowgramSkillName = flowgramData.metadata?.skillName || '';
+            }
             
             // Notify ChatPanel that the flowgram has arrived (clears "Generating" status)
             eventBus.emit('skill_editor:flowgram_loaded', {
