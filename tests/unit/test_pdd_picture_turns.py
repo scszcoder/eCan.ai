@@ -817,6 +817,7 @@ async def test_a_follow_up_is_searched_and_answered_with_the_earlier_picture(cdn
     first, follow_up = await after_a_picture(desk, cdn, text("给我父亲", "t1"))
     assert first["earlier_picture"] == {} and "latest_message_attachments" not in follow_up
     state = qa_state(follow_up)
+    assert model_pictures(follow_up) == model_pictures(first)      # the model sees it again
     assert agent_bridge.scope_from_state(state)["image_desc"] == "蓝色条纹男士衬衫"
     assert "蓝色条纹男士衬衫" in agent_bridge.earlier_picture_note(state)
     assert len(asked) == 1                                  # looked at once in a turn

@@ -418,3 +418,33 @@ def test_pdd_coupons_become_one_snapshot_line():
     # none readable: say so, never "当前无活动" (a 限时折扣 may still be on)
     assert "店铺暂无优惠券" in store_images.pdd_coupon_text({"mallCoupons": []})
     assert "当前无活动" not in store_images.pdd_coupon_text({})
+
+
+def test_with_no_match_no_other_products_details_reach_the_model(svc, monkeypatch):
+    # KEN 2026-12-30: "没有找到" was followed by the details of the nearest product,
+    # and the buyer was told the pictured pajamas were in stock at its price.
+    import base64
+    import json
+    import knowledge.ks.service as ks_service
+    from knowledge.ks import agent_bridge
+    monkeypatch.setattr(ks_service, "get_service", lambda mw=None: svc)
+    monkeypatch.setattr(agent_bridge, "enabled", lambda: True)
+    for i, price in enumerate(("98.8", "88.6")):
+        svc.save_product({"code": f"P{i}", "title": f"珊瑚绒睡衣套装{i}款", "attributes": {"价格": price, "库存": "有货"},
+                          "selling_points": [f"珊瑚绒睡衣 有货 售价{price}元"],
+                          "faq": [{"question": "这件衣服有货吗", "answer": f"有货，售价{price}元"}]})
+    svc.save_policy("shipping", "48小时内从义乌发货")
+    monkeypatch.setattr(pi, "_ask_vision", lambda data: "深蓝色珊瑚绒睡衣套装")
+    uri = "data:image/png;base64," + base64.b64encode(_png() + b"buyer").decode()
+
+    def answer(words, picture=True):
+        turn = {"latest_message": words,
+                "latest_message_attachments": [{"kind": "image", "data_uri": uri}] if picture else []}
+        return json.dumps(agent_bridge.try_product_answer(
+            None, {"query": json.dumps(turn, ensure_ascii=False), "_ks_scope": {"store_id": ""}},
+        ), ensure_ascii=False)
+    assert "98.8" in answer("珊瑚绒睡衣套装这件衣服有货吗", picture=False)      # the search does find it
+    text = answer("这件衣服有货吗，什么时候发货")
+    assert "没有找到" in text and "不要报价格、库存" in text
+    assert "98.8" not in text and "88.6" not in text
+    assert "48小时内从义乌发货" in text                       # the store's own rules still answer

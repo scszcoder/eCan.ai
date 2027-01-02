@@ -1401,11 +1401,22 @@ def _turn_marks(state: dict) -> dict:
     return marks
 
 
-def _without_picture(content) -> str:
+def _without_picture(content, note: str = PICTURE_NOT_READ) -> str:
     """The text of a multimodal message plus the notice that its picture is missing."""
+    from agent.ec_skills.llm_utils.llm_utils import EARLIER_PICTURE_ATTACHED
     texts = [p.get("text") or "" for p in content if isinstance(p, dict) and p.get("type") == "text"] \
         if isinstance(content, list) else [str(content or "")]
-    return "\n\n".join([*(t for t in texts if t), PICTURE_NOT_READ])
+    texts = [t.replace(EARLIER_PICTURE_ATTACHED, "").rstrip() for t in texts]
+    return "\n\n".join(t for t in (*texts, note) if t)
+
+
+def _picture_missing_note(state: dict) -> str:
+    """What to tell the model when its picture was refused: not read -- or, when the
+    picture is from an earlier turn, what it shows (the buyer sent none just now)."""
+    if not _buyer_turn(state).get("earlier_picture"):
+        return PICTURE_NOT_READ
+    from knowledge.ks.agent_bridge import earlier_picture_note
+    return earlier_picture_note(state)
 
 
 def _managed_task(state: dict, runtime):
@@ -1434,7 +1445,8 @@ def _give_up_on_qa_turn(state: dict, runtime, node_name: str) -> bool:
     if marks["failures"] < _QA_MAX_LLM_FAILURES:
         return False
     # The dispatch lists only pictures still loaded, or the text says one was not.
-    picture = bool(marks.get("picture_refused") or payload.get("latest_message_attachments"))
+    picture = bool(payload.get("latest_message_attachments")
+                   or (marks.get("picture_refused") and not payload.get("earlier_picture")))
     reply = {"customer_id": payload.get("customer_id"),
              "customer_name": payload.get("customer_name") or payload.get("customer_id"),
              "response_text": _QA_GIVE_UP_PICTURE_TEXT if picture else _QA_GIVE_UP_TEXT}
@@ -4392,6 +4404,7 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
             # into ``state["history"]`` and then through get_recent_context.
             #
             # Fully try/except'd — a failure MUST NOT break the text-only path.
+            from agent.ec_skills.llm_utils.llm_utils import EARLIER_PICTURE_ATTACHED
             _turn_media = False
             try:
                 if (
@@ -4432,8 +4445,8 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
                         # Refused in an earlier round of this turn: the same request
                         # would be refused again.
                         _turn_media = not _turn_marks(state).get("picture_refused")
-                        messages[-1] = HumanMessage(content=_mm_content if _turn_media else "\n\n".join(
-                            p["text"] for p in _mm_content if p.get("type") == "text"))
+                        messages[-1] = HumanMessage(
+                            content=_mm_content if _turn_media else _without_picture(_mm_content, ""))
 
                         # ── Critical: strip inlined data URIs from the text
                         # streams now that the image is properly delivered as
@@ -4522,7 +4535,7 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
                                    f"data_uri strip failed: {_strip_exc}")
 
             if not _turn_media and isinstance(messages[-1], HumanMessage) and isinstance(messages[-1].content, str):
-                if _turn_marks(state).get("picture_refused"):
+                if _turn_marks(state).get("picture_refused") and not _buyer_turn(state).get("earlier_picture"):
                     messages[-1] = HumanMessage(content=f"{messages[-1].content}\n\n{PICTURE_NOT_READ}")
                 try:
                     from knowledge.ks.agent_bridge import earlier_picture_note
@@ -4594,6 +4607,10 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
             # model never saw a photo (2026-11-16, ~1k prompt tokens for 4 images).
             if _turn_media and recent_context and isinstance(recent_context[-1], HumanMessage):
                 recent_context[-1] = messages[-1]
+            # An earlier round's copy has lost its picture too: nor may it say one is attached.
+            for _i, _m in enumerate(recent_context[:-1]):
+                if isinstance(_m, HumanMessage) and EARLIER_PICTURE_ATTACHED in str(_m.content):
+                    recent_context[_i] = HumanMessage(content=_without_picture(_m.content, ""))
 
             log_msg = (
                 f"recent_context summary: "
@@ -5490,7 +5507,7 @@ def build_llm_node(config_metadata: dict, node_name, skill_name, owner, bp_manag
                                    f"({type(refusal).__name__}: {str(refusal)[:200]}); asking once without it")
                     _turn_marks(state)["picture_refused"] = True
                     recent_context[_picture_at] = HumanMessage(
-                        content=_without_picture(recent_context[_picture_at].content))
+                        content=_without_picture(recent_context[_picture_at].content, _picture_missing_note(state)))
                     _turn_media, _turn_modality = False, ""
                     llm = _build_runtime_llm(
                         provider_name=prov,

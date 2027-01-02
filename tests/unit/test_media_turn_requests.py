@@ -261,3 +261,56 @@ def test_the_fixed_reply_is_what_the_tool_node_sends(wire, monkeypatch):
     assert message["customer_id"] == "c1" and message["response_text"]
     assert message["source_customer_msg_id"] == "m1"
     assert args["input"]["recipient_agent_id"] == "front"
+
+
+# ── a follow-up about a picture from an earlier turn ─────────────────────────
+
+@pytest.fixture
+def follow_up(monkeypatch):
+    """KEN 2026-12-30: a photo of a whole outfit, then a question about its
+    trousers; the one-line description named only the top."""
+    from agent.ec_skills import live_chat_dispatch
+    from knowledge.ks import product_images
+    monkeypatch.setattr(live_chat_dispatch, "resolve_image_ref", lambda ref: PHOTO if ref == "img:1" else "")
+    monkeypatch.setattr(product_images, "describe_bytes", lambda data, ask=None: "黑色短袖上衣")
+    return lambda ref="img:1", **extra: turn(picture=None, text="我问你这款的裤子有没有束紧带",
+                                             earlier_picture={"kind": "image", "image_ref": ref}, **extra)
+
+
+def test_a_follow_up_sends_the_earlier_picture_again(wire, follow_up):
+    run(node(), follow_up())
+    [request] = wire.requests
+    assert (request.url, request.model, request.picture) == (DIRECT_URL, VISION, True)
+    assert "几分钟前发的" in request.text and "黑色短袖上衣" not in request.text
+
+
+def test_each_round_of_a_follow_up_says_once_that_the_picture_is_attached(wire, follow_up):
+    the_node, state = node(), follow_up()
+    state = run(the_node, state)
+    state["result"] = {}
+    run(the_node, state)
+    assert [(r.picture, r.text.count("附图是")) for r in wire.requests] == [(True, 1), (True, 1)]
+
+
+def test_a_follow_up_whose_picture_is_gone_still_gets_no_picture(wire, follow_up):
+    run(node(), follow_up("img:gone"))
+    [request] = wire.requests
+    assert (request.model, request.picture) == (TEXT, False) and "附图" not in request.text
+
+
+def test_a_refused_follow_up_picture_is_replaced_by_what_it_shows(wire, follow_up):
+    wire.answer = refuse_pictures(413)
+    the_node, state = node(), follow_up()
+    state = run(the_node, state)
+    state["result"] = {}
+    run(the_node, state)
+    assert [r.picture for r in wire.requests] == [True, False, False]
+    for request in wire.requests[1:]:
+        assert request.text.count("黑色短袖上衣") == 1
+        assert "附图" not in request.text and "图片没有加载出来" not in request.text
+
+
+def test_a_follow_up_that_keeps_failing_does_not_blame_the_picture(wire, follow_up):
+    wire.answer = lambda request, body: (400, "BAD")
+    state, _ = rounds(node(), follow_up())
+    assert "图片" not in state["result"]["llm_result"]["tool_input"]["input"]["message"]

@@ -343,6 +343,10 @@ def _picture_for_model(data_uri: str, max_chars: int | None = None) -> str:
         return data_uri
 
 
+EARLIER_PICTURE_ATTACHED = ("【附图是这位顾客几分钟前发的】这条消息很可能还在说图片里的商品，请看图回答，"
+                            "图里看不清的不要猜；如果明显在问别的，就不用管图片。")
+
+
 def _strip_data_uri_noise(text: str) -> str:
     """Remove ``"data_uri": "data:image/...;base64,..."`` blobs from a JSON-ish
     text string.
@@ -502,6 +506,11 @@ def prep_multi_modal_content(
         if vision_ok:
             if isinstance(payload, dict):
                 lma = payload.get("latest_message_attachments")
+                earlier = payload.get("earlier_picture")
+                if not lma and isinstance(earlier, dict) and earlier.get("image_ref"):
+                    # A follow-up about a picture from an earlier turn: a one-line
+                    # description leaves out what this question asks about.
+                    lma = [earlier]
                 if isinstance(lma, list) and lma:
                     lma_count = len(lma)
                     pending_image_parts: list[dict] = []
@@ -544,6 +553,8 @@ def prep_multi_modal_content(
                         # text part — they're fully represented as
                         # image_url content parts.
                         base_text = _strip_data_uri_noise(base_text)
+                        if lma[0] is earlier:
+                            base_text = f"{base_text}\n\n{EARLIER_PICTURE_ATTACHED}"
                         text_size_after = len(base_text)
                         # Append text first, then images (OpenAI / Anthropic
                         # both accept either order; text-first is the

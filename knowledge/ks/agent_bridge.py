@@ -129,6 +129,22 @@ def _picture_note(result: Dict[str, Any], note: str) -> Dict[str, Any]:
     return out
 
 
+def _without_guessed_products(result: Dict[str, Any], similar: list) -> Dict[str, Any]:
+    """*result* with only what holds for any product (store rules, general FAQ, the
+    recommendation list). The search also returns details of whatever products came
+    closest; next to "no match" the model still quoted one of them as the pictured
+    item ("当前有货，售价98.8元", KEN 2026-12-30)."""
+    from knowledge.ks.retrieval import Retrieval
+    out = dict(result)
+    for key in ("faq", "chunks"):
+        out[key] = [x for x in result.get(key) or [] if not x.get("product_id")]
+    out["candidates"] = list(similar)
+    out["context"] = Retrieval(query=result.get("query") or "", policies=result.get("policies") or [],
+                               faq=out["faq"], chunks=out["chunks"],
+                               shortlist=result.get("shortlist") or []).context_text()
+    return out
+
+
 def _look_at_pictures(svc, picture_uri: str, cands: list) -> Optional[Dict[str, Any]]:
     """The vision model's verdict on the buyer's photo next to these candidates'
     main pictures: {"same": candidate or None, "similar": [candidates]}, or None
@@ -180,13 +196,13 @@ def _focus_on_picture_match(svc, query: str, store_ref: str, result: Dict[str, A
         logger.info(f"[KS] buyer picture: no clear match ({scores})")
         # Only look-alikes are worth naming: below PICTURE_SIMILAR_MIN the "closest"
         # items are just other products (a pajama photo got jeans shorts suggested).
-        if looked is not None:
-            near = "、".join(c["title"][:30] for c in looked["similar"])
-        else:
-            near = "、".join(c["title"][:30] for c in cands[:3] if c["score"] >= PICTURE_SIMILAR_MIN)
-        return _picture_note(result, "[图片匹配] 本店没有找到与顾客图片明显一致的商品"
+        similar = looked["similar"] if looked is not None else \
+            [c for c in cands[:3] if c["score"] >= PICTURE_SIMILAR_MIN]
+        near = "、".join(c["title"][:30] for c in similar)
+        return _picture_note(_without_guessed_products(result, similar), "[图片匹配] 本店没有找到与顾客图片明显一致的商品"
                              + (f"；外观最接近的是：{near}（只能作为相似款推荐，不要说成同款）" if near else "")
-                             + "。请结合图片回答，不确定就请顾客发商品链接。")
+                             + "。还不知道图片里是本店哪一款：不要报价格、库存，也不要说有货没货；"
+                               "图片里看得到的可以照图回答，其余的请顾客发商品链接再确认。")
     try:
         focused = svc.search(query, store_ref=store_ref, product_id=cands[0]["id"])
     except Exception as e:
@@ -352,7 +368,8 @@ def _earlier_picture_desc(state: Any) -> str:
 
 
 def earlier_picture_note(state: Any) -> str:
-    """The line that tells the answering model about the buyer's earlier picture, or ""."""
+    """The line that tells the answering model about the buyer's earlier picture when
+    the picture itself is not in the message, or ""."""
     desc = _earlier_picture_desc(state)
     return (f"【顾客几分钟前发过一张图片】图片内容：{desc}。"
             f"这条消息很可能还在说图片里的商品，请结合图片回答；如果明显在问别的，就不用管图片。") if desc else ""
