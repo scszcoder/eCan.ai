@@ -202,7 +202,7 @@ def _focus_on_picture_match(svc, query: str, store_ref: str, result: Dict[str, A
         return _picture_note(_without_guessed_products(result, similar), "[图片匹配] 本店没有找到与顾客图片明显一致的商品"
                              + (f"；外观最接近的是：{near}（只能作为相似款推荐，不要说成同款）" if near else "")
                              + "。还不知道图片里是本店哪一款：不要报价格、库存，也不要说有货没货；"
-                               "图片里看得到的可以照图回答，其余的请顾客发商品链接再确认。")
+                               "图片里清楚看到的可以照图回答；没看到或看不清的，不要说“没有”或“没看到”，请顾客发商品链接再确认。")
     try:
         focused = svc.search(query, store_ref=store_ref, product_id=cands[0]["id"])
     except Exception as e:
